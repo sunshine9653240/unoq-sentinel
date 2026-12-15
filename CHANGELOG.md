@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.2 - 2026-12-16
+
+### Added
+
+- A **說明** button next to `REAL-TIME THREAT LEVEL` opens a rule-book dialog
+  covering the 30-second window, every trigger threshold, the five signal
+  categories, the base+bonus formula, level bands, hold timers, AI triggers,
+  notification behavior, and worked examples.
+
 ## 1.2.1 - 2026-12-16
 
 ### Fixed

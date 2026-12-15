@@ -292,6 +292,41 @@ ui.on_message("security_state", applyState);
 ui.on_message("llm_analysis", applyLLMState);
 ui.on_message("new_event", addEvent);
 
+const rulesModal = $("rulesModal");
+const rulesHelpBtn = $("rulesInfoBtn");
+const rulesCloseBtn = $("rulesCloseBtn");
+
+function openRulesHelp() {
+  if (!rulesModal || !rulesHelpBtn) return;
+  rulesModal.hidden = false;
+  rulesHelpBtn.setAttribute("aria-expanded", "true");
+  document.body.classList.add("rules-open");
+  rulesCloseBtn?.focus();
+}
+
+function closeRulesHelp() {
+  if (!rulesModal || rulesModal.hidden) return;
+  rulesModal.hidden = true;
+  rulesHelpBtn?.setAttribute("aria-expanded", "false");
+  document.body.classList.remove("rules-open");
+  rulesHelpBtn?.focus();
+}
+
+rulesHelpBtn?.addEventListener("click", openRulesHelp);
+rulesCloseBtn?.addEventListener("click", closeRulesHelp);
+rulesModal?.addEventListener("click", (event) => {
+  if (event.target === rulesModal) closeRulesHelp();
+});
+document.addEventListener("keydown", (event) => {
+  if (!rulesModal || rulesModal.hidden) return;
+  if (event.key === "Escape") {
+    closeRulesHelp();
+  } else if (event.key === "Tab") {
+    event.preventDefault();
+    rulesCloseBtn?.focus();
+  }
+});
+
 async function runSimulation(path, button, workingText, doneText) {
   button.disabled = true;
   button.textContent = workingText;

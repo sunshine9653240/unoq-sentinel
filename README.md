@@ -1,6 +1,6 @@
 # UNO Q Sentinel
 
-**Version: 1.2.1**
+**Version: 1.2.2**
 
 A local-first **AI honeypot and physical network threat monitor** for Arduino UNO Q.
 
@@ -94,6 +94,8 @@ Rule engine
 - 45-second alert hold so the dashboard and LED remain visible long enough for
   the LLM to finish
 - Dashboard event timeline and AI analyst card
+- **說明** button beside `REAL-TIME THREAT LEVEL` opens a built-in rule book
+  with trigger thresholds, score definitions, level bands, and examples
 - SQLite-backed event history (newest 2,000 events, survives App restarts)
   with JSON and CSV export
 - AI analysis waits for the event burst to settle, returns four sections
@@ -144,6 +146,11 @@ stored event keeps one primary type (`data_flood`) and carries flags such as
 `http_request=true` or `ssh_attempt=true`. This preserves protocol evidence
 without duplicating events or double-counting connections.
 
+The same thresholds and scores are available in the dashboard from the
+**說明** button beside `REAL-TIME THREAT LEVEL`:
+
+![Risk rule-book dialog](docs/rules-book.png)
+
 ## AI analysis
 
 ![AI analysis with deterministic statistics](docs/dashboard-v1.2.1.png)
@@ -192,6 +199,7 @@ docs/
   dashboard-medium.png
   dashboard-v1.2.0.png
   dashboard-v1.2.1.png
+  rules-book.png
 README.md
 THIRD_PARTY_NOTICES.md
 CHANGELOG.md
@@ -477,7 +485,10 @@ Run it through `capture/run_capture.sh`; the helper needs `--user 0` and
 - Arduino UNO Q with App CLI `0.14.1`
 - `arduino:llm` default `llamacpp:Qwen3.5-0.8B-Q4_0`
 - Web dashboard served on port `7000`
-- Version 1.2.1 verified on UNO Q:
+- Version 1.2.2 verified on UNO Q:
+  - the rule-book button appears beside `REAL-TIME THREAT LEVEL`; the dialog
+    opens and closes through the close button, Escape, and backdrop click, and
+    was rendered at 1600×1200 and 430×900 with no browser JavaScript exceptions;
   - two consecutive automatic medium-risk analyses completed without an app
     restart (82.2 s then 66.0 s), with `/api/state` reporting
     `llm.error = null`;
@@ -487,8 +498,8 @@ Run it through `capture/run_capture.sh`; the helper needs `--user 0` and
     deterministic statistics;
   - the immediate HIGH push and the AI follow-up push both returned HTTP 200
     (`notification.count = 1`, `notification.ai_count = 1`, `ai_ok = true`).
-- The scoring and notification checks were run on v1.2.0; those code paths
-  are unchanged in v1.2.1.
+- The scoring and notification checks were run on v1.2.0 and the LLM
+  memory-reset check on v1.2.1; those code paths are unchanged in v1.2.2.
 - AI analysis took roughly 66–118 seconds on the test board, in addition to
   the 10-second settle window. The rule alert and LED state do not wait for it.
 

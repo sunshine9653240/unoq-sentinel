@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>UNO Q Sentinel</title>
-  <link rel="stylesheet" href="style.css?v=7">
+  <link rel="stylesheet" href="style.css?v=9">
   <script src="libs/socket.io.min.js"></script>
   <script src="libs/arduino.js"></script>
 </head>
@@ -15,7 +15,7 @@
         <div class="brand-mark">◈</div>
         <div>
           <div class="brand-kicker">ARDUINO UNO Q · SECURITY NODE</div>
-          <h1>UNO Q <span>Sentinel</span> <small class="version-tag" id="appVersion">v1.2.1</small></h1>
+          <h1>UNO Q <span>Sentinel</span> <small class="version-tag" id="appVersion">v1.2.2</small></h1>
         </div>
       </div>
       <div class="topbar-right">
@@ -28,7 +28,12 @@
       <section class="column main-column">
         <div class="panel threat-panel" id="threatPanel">
           <div class="panel-heading">
-            <span class="eyebrow">REAL-TIME THREAT LEVEL</span>
+            <div class="threat-head-left">
+              <span class="eyebrow">REAL-TIME THREAT LEVEL</span>
+              <button class="ghost-button rules-help" id="rulesInfoBtn" type="button" aria-haspopup="dialog" aria-controls="rulesModal" aria-expanded="false" title="查看觸發條件與分數定義">
+                <span aria-hidden="true">ⓘ</span> 說明
+              </button>
+            </div>
             <span class="mini-status" id="lastEvent">尚無事件</span>
           </div>
           <div class="threat-main">
@@ -152,7 +157,86 @@
       <span>被動範圍：送到本機的流量、廣播／多播、Honeypot 事件</span>
     </footer>
   </div>
+  <div class="rules-modal" id="rulesModal" hidden>
+    <section class="rules-dialog" role="dialog" aria-modal="true" aria-labelledby="rulesTitle" tabindex="-1">
+      <div class="rules-header">
+        <div>
+          <span class="eyebrow">RISK ENGINE · RULE BOOK</span>
+          <h2 id="rulesTitle">觸發條件與分數定義</h2>
+        </div>
+        <button class="rules-close" id="rulesCloseBtn" type="button" aria-label="關閉規則說明">✕</button>
+      </div>
+      <div class="rules-content">
+        <p class="rules-lead">
+          分數由本機規則引擎決定。系統以最近 <strong>30 秒</strong>的滾動視窗、依來源分組計算，取最高分來源代表目前威脅；AI 分析師只負責解讀，不參與計分，也不會改變等級。
+        </p>
+
+        <div class="score-formula">
+          <span class="score-formula-label">SCORE FORMULA</span>
+          <code>分數 = min(100, 最高規則分數 + 5 × (觸發類別數 − 1))</code>
+          <p>基礎分取同一來源符合規則中的最高分；每多一類 +5，同一類別只算一次，最多 5 類（加成上限 +20）。未觸發任何規則時為 0 分。</p>
+        </div>
+
+        <div class="level-strip" aria-label="威脅等級門檻">
+          <div class="level-box low"><span>LOW</span><strong>0–24</strong></div>
+          <div class="level-box medium"><span>MEDIUM</span><strong>25–59</strong></div>
+          <div class="level-box high"><span>HIGH</span><strong>60–100</strong></div>
+        </div>
+
+        <h3 class="rules-sect">觸發條件 <small>最近 30 秒 · 同一來源</small></h3>
+        <div class="rule-groups">
+          <section class="rule-group">
+            <h4 class="rule-group-head"><span class="cat-badge volume">volume</span>大量資料洪水</h4>
+            <div class="rule-line"><span>洪水事件 payload 加總 ≥ 32,768 B，或任一洪水事件 pps（每秒封包數）≥ 200</span><b>85</b></div>
+            <div class="rule-line"><span>洪水事件 payload 加總 ≥ 8,192 B</span><b>65</b></div>
+          </section>
+          <section class="rule-group">
+            <h4 class="rule-group-head"><span class="cat-badge recon">recon</span>端口偵察</h4>
+            <div class="rule-line"><span>不同端口數 ≥ 5</span><b>65</b></div>
+            <div class="rule-line"><span>不同端口數 ≥ 3</span><b>35</b></div>
+          </section>
+          <section class="rule-group">
+            <h4 class="rule-group-head"><span class="cat-badge rate">rate</span>高頻連線</h4>
+            <div class="rule-line"><span>同一端口事件數 ≥ 10</span><b>70</b></div>
+            <div class="rule-line"><span>同一端口事件數 ≥ 5</span><b>40</b></div>
+            <div class="rule-line"><span>同來源事件總數 ≥ 20</span><b>60</b></div>
+            <p class="rule-foot">同一端口事件僅計 tcp_connect、SSH、Telnet、HTTP 與 data_flood；事件總數包含所有已記錄事件。</p>
+          </section>
+          <section class="rule-group">
+            <h4 class="rule-group-head"><span class="cat-badge auth">auth</span>SSH 嘗試</h4>
+            <div class="rule-line"><span>SSH 嘗試證據 ≥ 3</span><b>55</b></div>
+            <p class="rule-foot">包含洪水事件中保留的 SSH 嘗試證據。</p>
+          </section>
+          <section class="rule-group wide">
+            <h4 class="rule-group-head"><span class="cat-badge web">web</span>惡意 HTTP 路徑</h4>
+            <div class="rule-line"><span>HTTP path 包含以下任一字串</span><b>70</b></div>
+            <div class="path-chips">
+              <span>/.env</span><span>/wp-login.php</span><span>/phpmyadmin</span><span>/admin</span><span>/../</span><span>/etc/passwd</span><span>/cgi-bin</span><span>/shell</span>
+            </div>
+            <p class="rule-foot">大小寫不敏感、子字串比對。</p>
+          </section>
+        </div>
+
+        <div class="rules-notes">
+          <h3 class="rules-sect">其他規則</h3>
+          <ul>
+            <li>上述門檻皆為「大於或等於」。洪水事件指 <code>data_flood</code> 或 <code>traffic_flood</code>；HTTP、SSH、Telnet 與誘餌端口收到 ≥ 8 KB 垃圾資料時會產生洪水事件。</li>
+            <li>多個來源同時有事件時，只取最高分來源的計分；其他來源僅在原因列加註，不會合併分數。</li>
+            <li>HIGH 與 MEDIUM 判定各有 45 秒保持時間，期間顯示倒數；保持結束後依最近 30 秒事件重算。</li>
+            <li>MEDIUM / HIGH 會在事件沉澱約 10 秒後自動觸發 AI 分析；每次進入 HIGH 狀態會送一次規則推播，自動 HIGH 的 AI 分析完成後再追加一次詳細推播，手動分析不推播。</li>
+          </ul>
+        </div>
+
+        <div class="rules-example">
+          <span class="score-formula-label">EXAMPLES</span>
+          <div class="example-row"><span>連到 3 個端口</span><code>recon 35</code><b>35 · MEDIUM</b></div>
+          <div class="example-row"><span>惡意 HTTP + 端口掃描 + SSH ≥ 3</span><code>70 + 5 × 2</code><b>80 · HIGH</b></div>
+          <div class="example-row"><span>五種類別全部觸發（基礎分 85）</span><code>85 + 5 × 4</code><b>100 · HIGH</b></div>
+        </div>
+      </div>
+    </section>
+  </div>
   <div class="toast" id="toast"></div>
-  <script src="app.js?v=9"></script>
+  <script src="app.js?v=10"></script>
 </body>
 </html>

@@ -44,7 +44,7 @@ from event_store import (
 
 # ----------------------------- configuration -----------------------------
 
-SENTINEL_VERSION = "1.2.1"
+SENTINEL_VERSION = "1.2.2"
 NTFY_TOPIC = os.environ.get("NTFY_TOPIC", "unoq-sentinel-7f4c2d91")
 NTFY_SERVER = os.environ.get("NTFY_SERVER", "https://ntfy.sh")
 HONEYPOT_PORTS = {
@@ -408,6 +408,8 @@ def _recent_events(window: int = EVENT_WINDOW_SEC) -> list[dict]:
         return [event for event in events if event["ts"] >= cutoff]
 
 
+# Keep these thresholds and category names in sync with the dashboard rule
+# book (assets/index.html #rulesModal) and the README scoring section.
 def _assess_source(source: str, source_events: list[dict]) -> dict:
     ports = {event["port"] for event in source_events if event.get("port")}
     ssh_attempts = sum(
