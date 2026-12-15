@@ -1,4 +1,4 @@
-﻿# Python
+# Python
 __pycache__/
 *.py[cod]
 .venv/
@@ -19,3 +19,9 @@ Thumbs.db
 capture/*.pcap
 capture/*.pcapng
 .env
+
+# Persistent event history
+data/
+*.db
+*.db-wal
+*.db-shm

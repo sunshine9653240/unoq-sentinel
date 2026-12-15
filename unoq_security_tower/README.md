@@ -1,4 +1,6 @@
-﻿# UNO Q Sentinel
+# UNO Q Sentinel
+
+**Version: 1.2.0**
 
 AI-assisted honeypot and physical network alert node for **Arduino UNO Q**.
 
@@ -27,9 +29,18 @@ shows the threat level on the 8x13 LED matrix, and sends a phone push through
 - Web dashboard with live event stream, risk score, and LLM summary
 - LLM analysis is triggered for both MEDIUM and HIGH risk
 - Rule engine result is shown immediately; LLM adds a slower narrative summary
+- SQLite event history (newest 2,000 events) with JSON/CSV export
+- Per-connection evidence flags preserved even when a large payload is
+  classified as `data_flood`
+- Multi-signal risk score: highest rule score + 5 per additional evidence
+  category, capped at 100
+- Four-section AI analysis (摘要 / 證據 / 研判 / 建議) with deterministic
+  event statistics and a follow-up ntfy push when analysis completes
 - `POST /event` ingestion endpoint for router/Syslog/flow agents
 - Optional privileged IPv4/TCP capture sidecar (`capture/`)
 - ntfy phone subscription and high-priority push notifications
+- One immediate HIGH push per high episode plus a deduplicated AI follow-up
+  notification when analysis completes
 - PC-side lab traffic simulator
 
 ## Architecture
@@ -55,6 +66,33 @@ UNO Q Linux
 The LLM is deliberately not used as a packet parser. The rule engine does the
 fast detection; the LLM only explains a batch of already-detected events.
 That keeps detection predictable and keeps the phone alert path fast.
+
+## Event history and AI analysis (v1.2.0)
+
+- History is stored at `/app/data/sentinel_events.db` (WAL mode). The newest
+  2,000 events are kept. The dashboard loads the newest 50 and exposes:
+  - `GET /api/events/export?format=json`
+  - `GET /api/events/export?format=csv`
+  - `POST /api/history/clear`
+- `POST /api/reset` resets the live detection window and threat state but keeps
+  the SQLite history.
+- A large HTTP/SSH connection writes one `data_flood` event with evidence
+  flags (`http_request`, `ssh_attempt`, `telnet_attempt`) instead of replacing
+  the protocol evidence.
+- The score is `min(100, highest_rule_score + 5 × (active_categories - 1))`
+  over the categories `volume`, `recon`, `rate`, `web`, and `auth`.
+- Automatic AI analysis waits 10 seconds after the alert for events to settle,
+  then asks the local model for 摘要 / 證據 / 研判 / 建議. Deterministic
+  statistics (event count, ports, services, HTTP/SSH evidence, bytes and score
+  split) are returned in `state.llm.stats`.
+- When an automatic HIGH analysis completes, a follow-up ntfy notification is
+  sent. Manual `POST /api/analyze` runs immediately and does not send the AI
+  follow-up push.
+
+On the test board, a full custom test (7 ports, 20 connections per port,
+128 KB payload) produced `HIGH 100/100` (`base 85 + bonus 20`). Automatic AI
+analysis takes roughly 99–118 seconds after its 10-second settle window; the
+immediate HIGH push and LED state do not wait for it.
 
 ## Run on UNO Q
 
@@ -213,4 +251,3 @@ sketch/sketch.ino        Bridge/RPC LED matrix driver
 attack_simulator.py      lab traffic generator
 capture/                 optional privileged IPv4/TCP capture helper
 ```
-

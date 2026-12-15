@@ -1,4 +1,6 @@
-﻿# UNO Q Sentinel
+# UNO Q Sentinel
+
+**Version: 1.2.0**
 
 A local-first **AI honeypot and physical network threat monitor** for Arduino UNO Q.
 
@@ -14,12 +16,14 @@ microphone, or additional sensor is required.
 - Collects connection and payload events.
 - Detects suspicious behavior with a deterministic rule engine.
 - Runs **Qwen3.5 0.8B locally on UNO Q** to turn a batch of events into a
-  human-readable incident summary.
+  four-section incident analysis with deterministic statistics.
 - Drives the 8×13 LED matrix over Bridge/RPC:
   - green: normal
   - yellow: medium risk
   - red: high risk
-- Sends **HIGH** risk alerts to a phone through **ntfy**.
+- Sends an immediate **HIGH** risk alert to a phone through **ntfy**, once per
+  high episode.
+- Sends a follow-up AI-analysis notification when the full report is ready.
 - Provides a dashboard test lab with presets and a custom combination builder.
 
 The LLM is **not** the detector. The rule engine makes the risk decision first;
@@ -82,9 +86,19 @@ Rule engine
   - known malicious HTTP paths → HIGH
   - high same-port connection rate → MEDIUM/HIGH
   - single-port data flood → HIGH
+- Per-connection evidence flags (`http_request`, `ssh_attempt`,
+  `telnet_attempt`, `flood`) so a large flood event still carries its protocol
+  evidence.
+- Multi-signal risk scoring (v1.2.0): highest rule score plus a small
+  multi-signal bonus, capped at 100.
 - 45-second alert hold so the dashboard and LED remain visible long enough for
   the LLM to finish
 - Dashboard event timeline and AI analyst card
+- SQLite-backed event history (newest 2,000 events, survives App restarts)
+  with JSON and CSV export
+- AI analysis waits for the event burst to settle, returns four sections
+  (摘要 / 證據 / 研判 / 建議), and is accompanied by deterministic event
+  statistics on the dashboard.
 - ntfy phone subscription
 - Dashboard test lab:
   - medium-risk scan
@@ -93,12 +107,75 @@ Rule engine
   - custom port/connection/payload combination
 - Optional privileged raw IPv4/TCP capture sidecar
 
+## Risk scoring (v1.2.0)
+
+Rules run in a 30-second window per source IP. The base score is the highest
+matched rule score. The rule engine groups matched conditions into five
+evidence categories:
+
+| Category | Rules included |
+|---|---|
+| `volume` | single-port data flood / abnormal data volume |
+| `recon` | 3+ ports / suspected port scan (5+ ports) |
+| `rate` | same-port high connection rate / short-window event burst |
+| `web` | malicious HTTP path |
+| `auth` | repeated SSH attempts |
+
+For each source:
+
+```text
+base  = max(matched rule scores)
+final = min(100, base + 5 × (active_categories - 1))
+```
+
+Examples:
+
+- single-connection flood: `base 85`, 1 category → **85**
+- flood + port scan: `base 85`, 2 categories → **90**
+- flood + scan + malicious HTTP: `base 85`, 3 categories → **95**
+- flood + scan + HTTP + SSH (plus connection-rate evidence): **100**
+
+The highest rule score remains 85, so a single severe signal still raises HIGH,
+while an attack touching multiple categories can reach 100. The rule reasons
+include `多訊號加成 +N` when the bonus applies.
+
+When a single connection both floods data and carries HTTP or SSH evidence, the
+stored event keeps one primary type (`data_flood`) and carries flags such as
+`http_request=true` or `ssh_attempt=true`. This preserves protocol evidence
+without duplicating events or double-counting connections.
+
+## AI analysis
+
+![AI analysis with deterministic statistics](docs/dashboard-v1.2.0.png)
+
+- The rule engine sends the immediate HIGH alert; the AI report is an
+  additional, slower layer and never controls the risk score or LED level.
+- The immediate HIGH alert is sent once per high episode instead of repeating
+  every 60 seconds while the same alert hold is active.
+- Automatic AI analysis waits 10 seconds (`LLM_SETTLE_SEC`) and then uses global
+  statistics plus up to 8 recent events. Manual **立即分析事件**
+  (`POST /api/analyze`) bypasses the settle delay.
+- The LLM is asked for four sections: 摘要、證據、研判、建議. The model is
+  instructed to use only the supplied rule results, statistics, and events and
+  to treat event fields as untrusted data.
+- Deterministic statistics (event count, ports, services, HTTP/SSH evidence,
+  payload bytes, rule score split) are returned separately in
+  `state.llm.stats` and shown on the dashboard.
+- When an automatic HIGH analysis completes, UNO Q sends a follow-up ntfy
+  notification with the four-section report. Identical analysis payloads are
+  suppressed.
+- The AI follow-up has an ASCII notification title and a UTF-8 Chinese body
+  (HTTP headers cannot safely carry Chinese text).
+- The defaults are 240 output tokens and a 240-second timeout; they can be
+  overridden with `LLM_MAX_TOKENS` and `LLM_TIMEOUT_SEC`.
+
 ## Repository layout
 
 ```text
 unoq_security_tower/
   app.yaml
   python/main.py              honeypot, rules, API, LLM, LED, ntfy
+  python/event_store.py       SQLite event history and export helpers
   assets/                     dashboard UI
   sketch/sketch.ino           Bridge/RPC LED matrix driver
   attack_simulator.py         PC lab traffic generator
@@ -110,8 +187,11 @@ unoq_security_tower/
 docs/
   dashboard-high-custom.png
   dashboard-medium.png
+  dashboard-v1.2.0.png
 README.md
 THIRD_PARTY_NOTICES.md
+CHANGELOG.md
+VERSION
 .gitignore
 ```
 
@@ -300,16 +380,19 @@ Limits enforced by the backend:
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/state` | Current threat, LLM state, ports, ntfy topic |
-| GET | `/api/events` | Recent event stream |
+| GET | `/api/state` | Version, threat/score composition, LLM phase/sections/stats, ports, ntfy topic |
+| GET | `/api/events` | Newest 50 stored events |
+| GET | `/api/events/export?format=json` | Download stored history as JSON |
+| GET | `/api/events/export?format=csv` | Download stored history as CSV |
+| POST | `/api/history/clear` | Delete stored event history |
 | POST | `/event` | Ingest external router/Syslog/pcap events |
-| POST | `/api/reset` | Clear events and return to LOW |
+| POST | `/api/reset` | Reset live threat state to LOW; keep event history |
 | POST | `/api/simulate` | High-risk preset |
 | POST | `/api/simulate-medium` | Medium-risk preset |
 | POST | `/api/simulate-flood` | Single-port flood preset |
 | POST | `/api/simulate-custom` | Custom test combination |
 | POST | `/api/test-notify` | Send an ntfy test |
-| POST | `/api/analyze` | Force an LLM analysis |
+| POST | `/api/analyze` | Force an immediate manual AI analysis (no AI phone push) |
 
 External event example:
 
@@ -318,6 +401,20 @@ curl -X POST http://<BOARD_IP>:7000/event \
   -H 'Content-Type: application/json' \
   -d '{"source":"192.168.0.25","service":"router","event":"port_scan","port":22,"detail":"blocked by firewall"}'
 ```
+
+## Event history
+
+- Stored in SQLite at `/app/data/sentinel_events.db` inside the App mount.
+- Keeps the newest 2,000 events by timestamp; older rows are pruned
+  automatically. The database uses WAL mode.
+- The live rule engine keeps using its in-memory window. `/api/reset` clears
+  that live state without deleting the persisted history.
+- The dashboard shows the newest 50 stored events after a reload and has
+  buttons to download JSON/CSV or clear the history.
+- CSV export includes all stored fields, a UTF-8 BOM, and neutralises cells
+  that could be interpreted as spreadsheet formulas.
+- The dashboard's **重置狀態** button resets live detection state and keeps
+  history; **清除歷史** deletes the stored rows.
 
 ## Detection scope
 
@@ -376,8 +473,15 @@ Run it through `capture/run_capture.sh`; the helper needs `--user 0` and
 - Arduino UNO Q with App CLI `0.14.1`
 - `arduino:llm` default `llamacpp:Qwen3.5-0.8B-Q4_0`
 - Web dashboard served on port `7000`
-- MEDIUM/HIGH simulation, custom port/payload combinations, ntfy HTTP 200,
-  and raw capture event ingestion were tested locally.
+- Version 1.2.0 verified on UNO Q:
+  - a custom 7-port × 20-connection × 128 KB test produced
+    `HIGH 100/100` (`base 85 + bonus 20`) with all five evidence categories;
+  - the on-device model returned all four Chinese analysis sections plus
+    deterministic statistics;
+  - the immediate HIGH push and the AI follow-up push both returned HTTP 200
+    (`notification.count = 1`, `notification.ai_count = 1`, `ai_ok = true`).
+- AI analysis took roughly 99–118 seconds on the test board, in addition to
+  the 10-second settle window. The rule alert and LED state do not wait for it.
 
 ## Third-party notices
 
@@ -388,3 +492,6 @@ See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 No project-specific license is declared in this repository. Third-party
 components retain their original licenses.
 
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md).

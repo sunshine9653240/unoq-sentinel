@@ -1,10 +1,10 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="zh-Hant">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>UNO Q Sentinel</title>
-  <link rel="stylesheet" href="style.css?v=4">
+  <link rel="stylesheet" href="style.css?v=7">
   <script src="libs/socket.io.min.js"></script>
   <script src="libs/arduino.js"></script>
 </head>
@@ -15,7 +15,7 @@
         <div class="brand-mark">◈</div>
         <div>
           <div class="brand-kicker">ARDUINO UNO Q · SECURITY NODE</div>
-          <h1>UNO Q <span>Sentinel</span></h1>
+          <h1>UNO Q <span>Sentinel</span> <small class="version-tag" id="appVersion">v1.2.0</small></h1>
         </div>
       </div>
       <div class="topbar-right">
@@ -45,7 +45,7 @@
           <div class="score-track"><div class="score-fill" id="scoreBar"></div></div>
           <div class="reason-list" id="reasonList"></div>
           <div class="threat-footer">
-            <div><span class="muted">收到事件</span> <strong id="eventCount">0</strong></div>
+            <div><span class="muted">歷史事件</span> <strong id="eventCount">0</strong></div>
             <div><span class="muted">最近 30 秒</span> <strong id="recentCount">0</strong></div>
             <div><span class="muted">運行時間</span> <strong id="uptime">0m</strong></div>
           </div>
@@ -57,7 +57,15 @@
               <span class="eyebrow">NETWORK EVENT STREAM</span>
               <h2>事件時間線</h2>
             </div>
-            <button class="ghost-button" id="resetBtn">清除事件</button>
+            <button class="ghost-button" id="resetBtn" type="button">重置狀態</button>
+          </div>
+          <div class="event-toolbar">
+            <span class="tiny-note">顯示最近 50 筆 · SQLite 保留最近 2,000 筆</span>
+            <div class="event-actions">
+              <a class="ghost-button" href="/api/events/export?format=json" download>下載 JSON</a>
+              <a class="ghost-button" href="/api/events/export?format=csv" download>下載 CSV</a>
+              <button class="ghost-button danger" id="clearHistoryBtn" type="button">清除歷史</button>
+            </div>
           </div>
           <div class="event-list" id="eventList">
             <div class="empty-state">等待 honeypot 或外部事件...</div>
@@ -74,9 +82,11 @@
             </div>
             <span class="status-chip" id="llmStatus">待機</span>
           </div>
+          <div class="analyst-meta" id="llmMeta">規則引擎優先 · Qwen3.5 0.8B 離線分析</div>
           <div class="analyst-text" id="llmText">LLM 尚未分析事件。</div>
+          <div class="analysis-stats" id="llmStats" hidden></div>
           <button class="primary-button" id="analyzeBtn">立即分析事件</button>
-          <div class="tiny-note">Qwen3.5 0.8B · 在 UNO Q 上離線推論</div>
+          <div class="tiny-note">規則引擎先判定 · AI 只負責分析與建議</div>
         </div>
 
         <div class="panel honeypot-panel">
@@ -129,6 +139,7 @@
               </label>
             </div>
             <label class="check-line"><input id="customMalicious" type="checkbox"> 加入惡意 HTTP 路徑</label>
+            <div class="tiny-note">上限：每端口 20 次連線、垃圾資料 128 KB、間隔 500 ms</div>
             <button class="secondary-button custom-run" id="runCustom">執行自訂測試</button>
             <div class="custom-status" id="customStatus">選擇端口與參數後執行</div>
           </details>
@@ -142,7 +153,6 @@
     </footer>
   </div>
   <div class="toast" id="toast"></div>
-  <script src="app.js?v=5"></script>
+  <script src="app.js?v=9"></script>
 </body>
 </html>
-

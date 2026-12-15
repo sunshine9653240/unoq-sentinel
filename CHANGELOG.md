@@ -1,0 +1,40 @@
+# Changelog
+
+## 1.2.0 - 2026-12-16
+
+### Added
+
+- SQLite-backed event history with WAL mode, a 2,000-event retention limit,
+  and JSON/CSV export endpoints.
+- Dashboard buttons for JSON/CSV download and clearing persistent history.
+- Evidence fields on honeypot events (`http_request`, `ssh_attempt`,
+  `telnet_attempt`, `flood`) so large flood connections keep their protocol
+  context.
+- Multi-signal risk scoring: highest rule score plus 5 points for each
+  additional evidence category, capped at 100.
+- A four-section local-LLM analysis (摘要 / 證據 / 研判 / 建議) built from
+  rule results, deterministic event statistics, and recent events.
+- Automatic AI analysis after a 10-second settle period, followed by a
+  deduplicated ntfy follow-up notification when HIGH analysis completes.
+- One immediate HIGH notification per high episode (the previous 60-second
+  repeat during an active alert hold is suppressed).
+- Dashboard AI metadata and deterministic statistics display.
+- Version reporting in `/api/state` and the dashboard footer.
+
+### Changed
+
+- `/api/reset` now resets the live detection window and threat state while
+  preserving stored history.
+- The custom test UI now shows the actual connection and payload values used
+  after backend limits are applied.
+- The AI prompt explicitly treats event fields as untrusted data and asks for
+  structured output.
+- The AI follow-up notification uses an ASCII header title with a UTF-8
+  Chinese body so it can be sent by `urllib`.
+
+### Fixed
+
+- Malicious HTTP paths and SSH attempts are no longer hidden when the
+  connection payload exceeds the flood threshold.
+- The dashboard's clear-history and reset-state actions now have separate
+  behavior.
