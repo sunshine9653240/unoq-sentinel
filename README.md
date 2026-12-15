@@ -1,6 +1,6 @@
 # UNO Q Sentinel
 
-**Version: 1.2.3**
+**Version: 1.2.4**
 
 A local-first **AI honeypot and physical network threat monitor** for Arduino UNO Q.
 
@@ -98,6 +98,8 @@ Rule engine
   with trigger thresholds, score definitions, level bands, and examples
 - SQLite-backed event history (newest 2,000 events, survives App restarts)
   with JSON and CSV export
+- AI analyses with event data are saved as SQLite incident reports and can be
+  downloaded as HTML or Markdown from the dashboard
 - AI analysis waits for the event burst to settle, returns four sections
   (摘要 / 證據 / 研判 / 建議), and is accompanied by deterministic event
   statistics on the dashboard.
@@ -168,6 +170,8 @@ The same thresholds and scores are available in the dashboard from the
 - Deterministic statistics (event count, ports, services, HTTP/SSH evidence,
   payload bytes, rule score split) are returned separately in
   `state.llm.stats` and shown on the dashboard.
+- Successful analyses with at least one event are saved as incident reports
+  (newest 200) with up to 100 newest events from the analysis window.
 - The LLM brick's conversation history is cleared before each analysis, so
   repeated incident analyses do not accumulate previous prompts. Failures log
   the real exception and expose a sanitized copy at `state.llm.error`.
@@ -185,7 +189,8 @@ The same thresholds and scores are available in the dashboard from the
 unoq_security_tower/
   app.yaml
   python/main.py              honeypot, rules, API, LLM, LED, ntfy
-  python/event_store.py       SQLite event history and export helpers
+  python/event_store.py       SQLite event/report storage and export helpers
+  python/report_render.py     standalone HTML/Markdown report renderer
   assets/                     dashboard UI
   sketch/sketch.ino           Bridge/RPC LED matrix driver
   attack_simulator.py         PC lab traffic generator
@@ -200,6 +205,7 @@ docs/
   dashboard-v1.2.0.png
   dashboard-v1.2.1.png
   rules-book.png
+  report-example.png
 README.md
 THIRD_PARTY_NOTICES.md
 CHANGELOG.md
@@ -396,9 +402,11 @@ Limits enforced by the backend:
 | GET | `/api/events` | Newest 50 stored events |
 | GET | `/api/events/export?format=json` | Download stored history as JSON |
 | GET | `/api/events/export?format=csv` | Download stored history as CSV |
-| POST | `/api/history/clear` | Delete stored event history |
+| GET | `/api/analyses?limit=20` | List saved AI incident report metadata |
+| GET | `/api/analyses/export?format=html\|md&id=N` | Download a saved AI incident report (defaults to the latest) |
+| POST | `/api/history/clear` | Delete stored events and saved AI reports |
 | POST | `/event` | Ingest external router/Syslog/pcap events |
-| POST | `/api/reset` | Reset live threat state to LOW; keep event history |
+| POST | `/api/reset` | Reset live threat state to LOW; keep event history and reports |
 | POST | `/api/simulate` | High-risk preset |
 | POST | `/api/simulate-medium` | Medium-risk preset |
 | POST | `/api/simulate-flood` | Single-port flood preset |
@@ -420,13 +428,34 @@ curl -X POST http://<BOARD_IP>:7000/event \
 - Keeps the newest 2,000 events by timestamp; older rows are pruned
   automatically. The database uses WAL mode.
 - The live rule engine keeps using its in-memory window. `/api/reset` clears
-  that live state without deleting the persisted history.
+  that live state without deleting persisted events or saved reports.
 - The dashboard shows the newest 50 stored events after a reload and has
   buttons to download JSON/CSV or clear the history.
 - CSV export includes all stored fields, a UTF-8 BOM, and neutralises cells
   that could be interpreted as spreadsheet formulas.
 - The dashboard's **重置狀態** button resets live detection state and keeps
-  history; **清除歷史** deletes the stored rows.
+  history; **清除歷史** deletes stored events and saved AI reports.
+
+## AI incident reports (v1.2.4)
+
+- Successful AI analyses with at least one event are saved in the same SQLite
+  database as incident reports. The newest 200 reports are kept by default;
+  set `SENTINEL_ANALYSIS_LIMIT` to change it.
+- Each report stores the score composition, level, rule reasons, deterministic
+  statistics, the four AI sections, and the newest 100 events from the
+  analysis window.
+- The dashboard's **INCIDENT REPORTS** selector lets you choose a saved report
+  and download it as a self-contained HTML file or Markdown. The report
+  survives App restarts; `/api/reset` preserves it, while **清除歷史** clears
+  reports together with events.
+- Report endpoints:
+  - `GET /api/analyses?limit=20`
+  - `GET /api/analyses/export?format=html&id=1`
+  - `GET /api/analyses/export?format=md&id=1`
+- Report HTML embeds no scripts or external resources, escapes untrusted event
+  fields, sends a restrictive CSP header, and is print-friendly.
+
+![Example incident report](docs/report-example.png)
 
 ## Detection scope
 
@@ -485,7 +514,13 @@ Run it through `capture/run_capture.sh`; the helper needs `--user 0` and
 - Arduino UNO Q with App CLI `0.14.1`
 - `arduino:llm` default `llamacpp:Qwen3.5-0.8B-Q4_0`
 - Web dashboard served on port `7000`
-- Version 1.2.3 verified on UNO Q:
+- Version 1.2.4 verified on UNO Q:
+  - an automatic medium-risk analysis saved report #1 (5 events); the report
+    survived an App restart; `/api/analyses` returned it and both HTML/Markdown
+    downloads returned HTTP 200 with attachment headers;
+  - the dashboard showed the saved report with both download buttons, producing
+    `/api/analyses/export?format=html&id=1` and
+    `/api/analyses/export?format=md&id=1` without browser JavaScript exceptions;
   - the LED animation thread ran after restart without matrix bridge errors;
     frame tests covered the circle, triangle, and X across every ±2-column
     wobble offset;
@@ -501,8 +536,9 @@ Run it through `capture/run_capture.sh`; the helper needs `--user 0` and
     deterministic statistics;
   - the immediate HIGH push and the AI follow-up push both returned HTTP 200
     (`notification.count = 1`, `notification.ai_count = 1`, `ai_ok = true`).
-- The scoring and notification checks were run on v1.2.0 and the LLM
-  memory-reset check on v1.2.1; those code paths are unchanged in v1.2.3.
+- The scoring and notification checks were run on v1.2.0, the LLM
+  memory-reset check on v1.2.1, the rule-book UI on v1.2.2, and the LED
+  animation on v1.2.3; those code paths are unchanged in v1.2.4.
 - AI analysis took roughly 66–118 seconds on the test board, in addition to
   the 10-second settle window. The rule alert and LED state do not wait for it.
 

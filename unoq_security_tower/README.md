@@ -1,6 +1,6 @@
 # UNO Q Sentinel
 
-**Version: 1.2.3**
+**Version: 1.2.4**
 
 AI-assisted honeypot and physical network alert node for **Arduino UNO Q**.
 
@@ -32,6 +32,8 @@ shows the threat level on the 8x13 LED matrix, and sends a phone push through
 - LLM analysis is triggered for both MEDIUM and HIGH risk
 - Rule engine result is shown immediately; LLM adds a slower narrative summary
 - SQLite event history (newest 2,000 events) with JSON/CSV export
+- Saved AI incident reports in SQLite with downloadable HTML and Markdown
+  versions (newest 200 reports by default)
 - Per-connection evidence flags preserved even when a large payload is
   classified as `data_flood`
 - Multi-signal risk score: highest rule score + 5 per additional evidence
@@ -77,7 +79,18 @@ That keeps detection predictable and keeps the phone alert path fast.
   - `GET /api/events/export?format=csv`
   - `POST /api/history/clear`
 - `POST /api/reset` resets the live detection window and threat state but keeps
-  the SQLite history.
+  the SQLite history and saved reports.
+- Successful AI analyses with at least one event are saved in the same SQLite
+  database. Each report stores the score/level, rule reasons, statistics, the
+  four AI sections, and up to 100 newest events from the analysis window.
+- The dashboard's **INCIDENT REPORTS** selector lists the newest saved reports
+  and downloads HTML or Markdown. The report is available after App restarts.
+  Endpoints:
+  - `GET /api/analyses?limit=20`
+  - `GET /api/analyses/export?format=html&id=1`
+  - `GET /api/analyses/export?format=md&id=1`
+- `POST /api/history/clear` clears stored events and saved reports. The report
+  retention count can be changed with `SENTINEL_ANALYSIS_LIMIT` (default 200).
 - A large HTTP/SSH connection writes one `data_flood` event with evidence
   flags (`http_request`, `ssh_attempt`, `telnet_attempt`) instead of replacing
   the protocol evidence.

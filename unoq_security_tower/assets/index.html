@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>UNO Q Sentinel</title>
-  <link rel="stylesheet" href="style.css?v=9">
+  <link rel="stylesheet" href="style.css?v=10">
   <script src="libs/socket.io.min.js"></script>
   <script src="libs/arduino.js"></script>
 </head>
@@ -15,7 +15,7 @@
         <div class="brand-mark">◈</div>
         <div>
           <div class="brand-kicker">ARDUINO UNO Q · SECURITY NODE</div>
-          <h1>UNO Q <span>Sentinel</span> <small class="version-tag" id="appVersion">v1.2.3</small></h1>
+          <h1>UNO Q <span>Sentinel</span> <small class="version-tag" id="appVersion">v1.2.4</small></h1>
         </div>
       </div>
       <div class="topbar-right">
@@ -92,6 +92,22 @@
           <div class="analysis-stats" id="llmStats" hidden></div>
           <button class="primary-button" id="analyzeBtn">立即分析事件</button>
           <div class="tiny-note">規則引擎先判定 · AI 只負責分析與建議</div>
+          <div class="report-box">
+            <div class="report-head">
+              <span class="eyebrow">INCIDENT REPORTS</span>
+              <span class="mini-status" id="analysisCount">尚無存檔</span>
+            </div>
+            <div class="report-controls">
+              <select id="analysisSelect" aria-label="選擇已保存的 AI 報告">
+                <option value="">尚無已保存分析</option>
+              </select>
+            </div>
+            <div class="report-actions">
+              <button class="secondary-button" id="reportHtmlBtn" type="button" disabled>下載 HTML</button>
+              <button class="secondary-button" id="reportMdBtn" type="button" disabled>下載 Markdown</button>
+            </div>
+            <div class="tiny-note">AI 分析成功且包含事件時會自動存檔，重啟 App 後仍保留。</div>
+          </div>
         </div>
 
         <div class="panel honeypot-panel">
@@ -237,6 +253,6 @@
     </section>
   </div>
   <div class="toast" id="toast"></div>
-  <script src="app.js?v=10"></script>
+  <script src="app.js?v=11"></script>
 </body>
 </html>

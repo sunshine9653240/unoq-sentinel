@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.2.4 - 2026-12-16
+
+### Added
+
+- SQLite-backed AI incident reports. Successful analyses with at least one
+  event are stored with their score composition, rule reasons, deterministic
+  statistics, four-section analysis, and up to 100 newest events from the
+  analysis window. The newest 200 reports are kept; the limit can be changed
+  with `SENTINEL_ANALYSIS_LIMIT`.
+- `GET /api/analyses` for saved report metadata and
+  `GET /api/analyses/export?format=html|md&id=...` for self-contained HTML or
+  Markdown report downloads.
+- Dashboard **INCIDENT REPORTS** selector with **下載 HTML** and
+  **下載 Markdown** buttons. Reports survive App restarts.
+
+### Changed
+
+- `POST /api/history/clear` now clears both stored events and saved AI reports.
+  `/api/reset` still preserves both. The clear-history confirmation now warns
+  about both datasets.
+
 ## 1.2.3 - 2026-12-16
 
 ### Changed

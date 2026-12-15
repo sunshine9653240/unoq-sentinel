@@ -102,6 +102,15 @@ main { display: grid; grid-template-columns: minmax(0, 1.42fr) minmax(330px, .78
 .analysis-stats[hidden] { display: none; }
 .analysis-stats .stat-chip { padding: 3px 7px; border: 1px solid var(--line); border-radius: 5px; color: var(--cyan); font-family: var(--mono); font-size: 9px; }
 .analysis-stats .stat-line { flex: 0 0 100%; color: var(--muted); font-size: 10px; line-height: 1.5; overflow-wrap: anywhere; }
+.report-box { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.report-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.report-head .mini-status { margin-top: 0; }
+.report-controls { margin-top: 9px; }
+.report-controls select { width: 100%; padding: 8px 9px; color: var(--text); background: rgba(255,255,255,.03); border: 1px solid var(--line); border-radius: 7px; font: 11px var(--sans); color-scheme: dark; }
+.report-controls select option { background: #102338; color: var(--text); }
+.report-actions { display: flex; gap: 8px; margin-top: 8px; }
+.report-actions .secondary-button { flex: 1; }
+.report-actions .secondary-button:disabled { opacity: .4; cursor: not-allowed; }
 .tiny-note { margin-top: 9px; color: var(--muted); font-size: 10px; line-height: 1.5; }
 .port-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 16px; }
 .port-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 7px; font-family: var(--mono); font-size: 10px; }

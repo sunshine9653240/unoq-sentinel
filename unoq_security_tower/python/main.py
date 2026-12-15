@@ -28,23 +28,25 @@ from datetime import UTC, datetime
 
 import numpy as np
 from fastapi import Request
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 
 from arduino.app_bricks.llm import LargeLanguageModel
 from arduino.app_bricks.web_ui import WebUI
 from arduino.app_utils import App, Bridge, Frame
 
 from event_store import (
+    DEFAULT_ANALYSIS_LIMIT,
     DEFAULT_DB_PATH,
     DEFAULT_RETENTION_LIMIT,
     EventStore,
     format_events_csv,
     format_events_json,
 )
+from report_render import render_analysis_html, render_analysis_markdown
 
 # ----------------------------- configuration -----------------------------
 
-SENTINEL_VERSION = "1.2.3"
+SENTINEL_VERSION = "1.2.4"
 NTFY_TOPIC = os.environ.get("NTFY_TOPIC", "unoq-sentinel-7f4c2d91")
 NTFY_SERVER = os.environ.get("NTFY_SERVER", "https://ntfy.sh")
 HONEYPOT_PORTS = {
@@ -64,6 +66,11 @@ HISTORY_LIMIT = max(
     int(os.environ.get("SENTINEL_HISTORY_LIMIT", str(DEFAULT_RETENTION_LIMIT))),
 )
 EVENT_DB_PATH = os.environ.get("SENTINEL_DB_PATH", DEFAULT_DB_PATH)
+ANALYSIS_HISTORY_LIMIT = max(
+    1,
+    int(os.environ.get("SENTINEL_ANALYSIS_LIMIT", str(DEFAULT_ANALYSIS_LIMIT))),
+)
+REPORT_EVENT_SNAPSHOT_LIMIT = 100
 LLM_COOLDOWN_SEC = 60
 NOTIFY_COOLDOWN_SEC = 60
 LLM_SETTLE_SEC = float(os.environ.get("LLM_SETTLE_SEC", "10"))
@@ -107,13 +114,22 @@ events: deque[dict] = deque(maxlen=MAX_EVENTS)
 
 event_store: EventStore | None
 try:
-    event_store = EventStore(path=EVENT_DB_PATH, retention_limit=HISTORY_LIMIT)
+    event_store = EventStore(
+        path=EVENT_DB_PATH,
+        retention_limit=HISTORY_LIMIT,
+        analysis_limit=ANALYSIS_HISTORY_LIMIT,
+    )
 except Exception as exc:
     event_store = None
     print(f"event history unavailable: {exc}", flush=True)
 else:
     print(
         f"event history: {EVENT_DB_PATH} ({event_store.count()} events, limit {HISTORY_LIMIT})",
+        flush=True,
+    )
+    print(
+        f"analysis reports: {event_store.analysis_count()} stored "
+        f"(limit {ANALYSIS_HISTORY_LIMIT}, snapshot {REPORT_EVENT_SNAPSHOT_LIMIT})",
         flush=True,
     )
 
@@ -861,6 +877,47 @@ def _compose_analysis_text(
     return f"{header}\n{fallback_summary}"
 
 
+def _persist_analysis_report(
+    assessment: dict,
+    sections: dict[str, str],
+    stats: dict,
+    text: str,
+    auto: bool,
+    context_level: str | None,
+    duration_ms: int,
+    recent: list[dict],
+) -> int | None:
+    if event_store is None or int(stats.get("event_count") or 0) <= 0:
+        return None
+    snapshot = [dict(event) for event in recent[-REPORT_EVENT_SNAPSHOT_LIMIT:]]
+    analysis_id = event_store.add_analysis(
+        {
+            "ts": time.time(),
+            "created_at": _iso_now(),
+            "auto": bool(auto),
+            "context_level": context_level,
+            "level": assessment.get("level"),
+            "score": assessment.get("score"),
+            "base_score": assessment.get("base_score"),
+            "bonus": assessment.get("bonus"),
+            "source": assessment.get("source"),
+            "event_count": stats.get("event_count"),
+            "duration_ms": duration_ms,
+            "stats": stats,
+            "sections": sections,
+            "events": snapshot,
+            "text": text,
+        }
+    )
+    if analysis_id is not None:
+        print(
+            f"analysis report saved: #{analysis_id} "
+            f"({stats.get('event_count', 0)} events, {len(snapshot)} in snapshot)",
+            flush=True,
+        )
+    return analysis_id
+
+
 def _cancel_llm_settle() -> None:
     global llm_due_at, llm_due_level, llm_due_auto
     with llm_schedule_lock:
@@ -967,6 +1024,7 @@ def _llm_worker(epoch: int, auto: bool, context_level: str | None) -> None:
     error_info = None
     sections: dict[str, str] = {}
     stats: dict = {}
+    recent: list[dict] = []
     text = ""
     assessment: dict = {}
     try:
@@ -1050,6 +1108,20 @@ def _llm_worker(epoch: int, auto: bool, context_level: str | None) -> None:
                         "error": error_info,
                     }
                 )
+                if success and int(stats.get("event_count") or 0) > 0:
+                    try:
+                        _persist_analysis_report(
+                            assessment,
+                            sections,
+                            stats,
+                            text,
+                            auto,
+                            context_level,
+                            duration_ms,
+                            recent,
+                        )
+                    except Exception as exc:
+                        print(f"analysis report save failed: {exc}", flush=True)
                 ui.send_message("llm_analysis", dict(llm_state))
                 should_notify = bool(
                     auto
@@ -1267,11 +1339,19 @@ def clear_history_api():
         return {"ok": False, "error": "history unavailable"}
     try:
         removed = event_store.clear()
+        removed_analyses = event_store.clear_analyses()
     except Exception as exc:
         print(f"event history clear failed: {exc}", flush=True)
         return {"ok": False, "error": "clear failed"}
-    print(f"event history cleared: {removed} events", flush=True)
-    return {"ok": True, "removed": removed}
+    print(
+        f"event history cleared: {removed} events, {removed_analyses} analyses",
+        flush=True,
+    )
+    return {
+        "ok": True,
+        "removed": removed,
+        "removed_analyses": removed_analyses,
+    }
 
 
 def export_events_api(request: Request):
@@ -1309,6 +1389,113 @@ def export_events_api(request: Request):
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",
     }
+    return Response(
+        content=content.encode("utf-8"),
+        media_type=media_type,
+        headers=headers,
+    )
+
+
+def analyses_api(request: Request):
+    if event_store is None:
+        return JSONResponse(
+            {"ok": False, "error": "history unavailable"},
+            status_code=503,
+        )
+    limit = 20
+    raw_limit = request.query_params.get("limit")
+    if raw_limit:
+        try:
+            limit = max(
+                1,
+                min(int(raw_limit), ANALYSIS_HISTORY_LIMIT),
+            )
+        except (TypeError, ValueError):
+            return JSONResponse(
+                {"ok": False, "error": "limit must be an integer"},
+                status_code=400,
+            )
+    try:
+        analyses = event_store.recent_analyses(limit)
+        count = event_store.analysis_count()
+    except Exception as exc:
+        print(f"analysis history read failed: {exc}", flush=True)
+        return JSONResponse(
+            {"ok": False, "error": "analysis history unavailable"},
+            status_code=500,
+        )
+    return {
+        "analyses": analyses,
+        "count": count,
+        "retention_limit": ANALYSIS_HISTORY_LIMIT,
+        "snapshot_limit": REPORT_EVENT_SNAPSHOT_LIMIT,
+    }
+
+
+def export_analysis_api(request: Request):
+    if event_store is None:
+        return JSONResponse(
+            {"ok": False, "error": "history unavailable"},
+            status_code=503,
+        )
+    export_format = (request.query_params.get("format") or "html").strip().lower()
+    if export_format not in ("html", "md"):
+        return JSONResponse(
+            {"ok": False, "error": "format must be html or md"},
+            status_code=400,
+        )
+    raw_id = request.query_params.get("id")
+    try:
+        if raw_id:
+            try:
+                analysis_id = int(raw_id)
+            except (TypeError, ValueError):
+                return JSONResponse(
+                    {"ok": False, "error": "id must be an integer"},
+                    status_code=400,
+                )
+            analysis = event_store.get_analysis(analysis_id)
+        else:
+            analysis = event_store.latest_analysis()
+    except Exception as exc:
+        print(f"analysis report read failed: {exc}", flush=True)
+        return JSONResponse(
+            {"ok": False, "error": "report read failed"},
+            status_code=500,
+        )
+    if analysis is None:
+        return JSONResponse(
+            {"ok": False, "error": "no saved analysis report"},
+            status_code=404,
+        )
+    try:
+        if export_format == "html":
+            content = render_analysis_html(analysis, version=SENTINEL_VERSION)
+            media_type = "text/html"
+        else:
+            content = render_analysis_markdown(analysis, version=SENTINEL_VERSION)
+            media_type = "text/markdown"
+    except Exception as exc:
+        print(f"analysis report render failed: {exc}", flush=True)
+        return JSONResponse(
+            {"ok": False, "error": "report render failed"},
+            status_code=500,
+        )
+    stamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
+    filename = (
+        f"unoq_sentinel_report_{stamp}_id{analysis.get('id', 'latest')}.{export_format}"
+    )
+    headers = {
+        "Content-Disposition": f'attachment; filename="{filename}"',
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Language": "zh-Hant",
+    }
+    if export_format == "html":
+        headers["Content-Security-Policy"] = (
+            "default-src 'none'; style-src 'unsafe-inline'; img-src data:; "
+            "base-uri 'none'; form-action 'none'"
+        )
     return Response(
         content=content.encode("utf-8"),
         media_type=media_type,
@@ -1563,6 +1750,8 @@ def test_notify():
 ui.expose_api("GET", "/api/state", state_api)
 ui.expose_api("GET", "/api/events", events_api)
 ui.expose_api("GET", "/api/events/export", export_events_api)
+ui.expose_api("GET", "/api/analyses", analyses_api)
+ui.expose_api("GET", "/api/analyses/export", export_analysis_api)
 ui.expose_api("POST", "/api/history/clear", clear_history_api)
 ui.expose_api("POST", "/event", event_api)
 ui.expose_api("POST", "/api/reset", reset_api)

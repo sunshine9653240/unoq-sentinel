@@ -5,6 +5,7 @@ let currentState = null;
 let events = [];
 let pollTimer = null;
 let portsRendered = false;
+let lastAnalysisSeen = "";
 
 const levelMeta = {
   low: { label: "系統正常，持續監看中", cls: "alert-low" },
@@ -31,6 +32,21 @@ function formatEventTime(iso) {
     return new Date(iso).toLocaleTimeString("zh-Hant", { hour12: false });
   } catch {
     return "--:--:--";
+  }
+}
+
+function formatReportTime(iso) {
+  if (!iso) return "--";
+  try {
+    return new Date(iso).toLocaleString("zh-Hant", {
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    });
+  } catch {
+    return "--";
   }
 }
 
@@ -128,6 +144,14 @@ function applyLLMState(llm) {
   $("llmMeta").textContent = meta.length
     ? meta.join(" · ")
     : "規則引擎優先 · Qwen3.5 0.8B 離線分析";
+
+  if (phase === "done" && Number(llm.stats?.event_count || 0) > 0) {
+    const finishedAt = String(llm.last_at || llm.started_at || "");
+    if (finishedAt && finishedAt !== lastAnalysisSeen) {
+      lastAnalysisSeen = finishedAt;
+      refreshAnalyses(true);
+    }
+  }
 }
 
 function setThreat(level, score, reasons, lastEventAt) {
@@ -269,6 +293,59 @@ function refreshEvents() {
     .catch(() => {});
 }
 
+async function refreshAnalyses(preferLatest = true) {
+  const select = $("analysisSelect");
+  if (!select) return;
+  try {
+    const data = await fetchJson("/api/analyses?limit=50");
+    const analyses = Array.isArray(data.analyses) ? data.analyses : [];
+    const total = Number(data.count ?? analyses.length);
+    const previous = select.value;
+    select.innerHTML = "";
+    if (!analyses.length) {
+      const empty = document.createElement("option");
+      empty.value = "";
+      empty.textContent = "尚無已保存分析";
+      select.appendChild(empty);
+      $("analysisCount").textContent = total ? `已存 ${total} 份` : "尚無存檔";
+      $("reportHtmlBtn").disabled = true;
+      $("reportMdBtn").disabled = true;
+      return;
+    }
+    for (const item of analyses) {
+      const option = document.createElement("option");
+      option.value = String(item.id);
+      const stamp = formatReportTime(item.created_at);
+      const level = String(item.level || "low").toUpperCase();
+      const mode = item.auto ? "自動" : "手動";
+      option.textContent =
+        `${stamp} · ${level} ${item.score ?? 0}/100 · ${item.event_count ?? 0} 筆 · ${mode}`;
+      select.appendChild(option);
+    }
+    const previousStillExists = analyses.some((item) => String(item.id) === previous);
+    select.value = !preferLatest && previousStillExists
+      ? previous
+      : String(analyses[0].id);
+    $("analysisCount").textContent = `已存 ${total} 份`;
+    $("reportHtmlBtn").disabled = false;
+    $("reportMdBtn").disabled = false;
+  } catch {
+    // Keep the last rendered report list if the API is temporarily unavailable.
+  }
+}
+
+function downloadAnalysisReport(format) {
+  const select = $("analysisSelect");
+  const id = select ? select.value : "";
+  if (!id) return;
+  const link = document.createElement("a");
+  link.href = `/api/analyses/export?format=${encodeURIComponent(format)}&id=${encodeURIComponent(id)}`;
+  link.rel = "noopener";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+}
+
 function showToast(message) {
   const toast = $("toast");
   toast.textContent = message;
@@ -286,6 +363,7 @@ ui.on_connect(() => {
   updateConnection(true);
   refreshState();
   refreshEvents();
+  refreshAnalyses();
 });
 ui.on_disconnect(() => updateConnection(false));
 ui.on_message("security_state", applyState);
@@ -421,6 +499,9 @@ $("analyzeBtn").addEventListener("click", async () => {
   }, 1800);
 });
 
+$("reportHtmlBtn").addEventListener("click", () => downloadAnalysisReport("html"));
+$("reportMdBtn").addEventListener("click", () => downloadAnalysisReport("md"));
+
 $("resetBtn").addEventListener("click", async () => {
   const result = await post("/api/reset");
   if (!result?.ok) return;
@@ -429,7 +510,7 @@ $("resetBtn").addEventListener("click", async () => {
 });
 
 $("clearHistoryBtn").addEventListener("click", async () => {
-  if (!window.confirm("確定要清除 SQLite 裡的全部歷史事件？此操作無法復原。")) return;
+  if (!window.confirm("確定要清除 SQLite 裡的全部歷史事件與已保存的 AI 報告？此操作無法復原。")) return;
   const result = await post("/api/history/clear");
   if (!result?.ok) {
     showToast("清除歷史失敗");
@@ -438,11 +519,15 @@ $("clearHistoryBtn").addEventListener("click", async () => {
   events = [];
   renderEvents();
   refreshState();
-  showToast(`已清除 ${result.removed ?? 0} 筆歷史事件`);
+  refreshAnalyses();
+  showToast(
+    `已清除 ${result.removed ?? 0} 筆歷史事件、${result.removed_analyses ?? 0} 份 AI 報告`
+  );
 });
 
 setInterval(() => { $("clock").textContent = formatClock(); }, 1000);
 $("clock").textContent = formatClock();
 refreshState();
 refreshEvents();
+refreshAnalyses();
 pollTimer = setInterval(refreshState, 5000);
