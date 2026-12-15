@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.3 - 2026-12-16
+
+### Changed
+
+- The 8x13 LED matrix now shows a wobbling circle for LOW, a wobbling
+  triangle for MEDIUM, and a wobbling X for HIGH. A dedicated animation thread
+  sweeps each shape horizontally by ±2 columns at about 6 frames per second.
+
 ## 1.2.2 - 2026-12-16
 
 ### Added

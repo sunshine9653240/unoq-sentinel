@@ -1,6 +1,6 @@
 # UNO Q Sentinel
 
-**Version: 1.2.2**
+**Version: 1.2.3**
 
 AI-assisted honeypot and physical network alert node for **Arduino UNO Q**.
 
@@ -23,9 +23,9 @@ shows the threat level on the 8x13 LED matrix, and sends a phone push through
   - malicious HTTP paths
   - short-window connection floods
 - LED matrix threat states:
-  - green: normal
-  - yellow: suspicious
-  - red: high risk
+  - low: wobbling circle
+  - medium: wobbling triangle
+  - high: wobbling X
 - Web dashboard with live event stream, risk score, and LLM summary
 - **說明** button beside `REAL-TIME THREAT LEVEL` opens a rule-book dialog
   with trigger thresholds, score definitions, level bands, and examples

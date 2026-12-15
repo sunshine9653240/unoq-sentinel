@@ -44,7 +44,7 @@ from event_store import (
 
 # ----------------------------- configuration -----------------------------
 
-SENTINEL_VERSION = "1.2.2"
+SENTINEL_VERSION = "1.2.3"
 NTFY_TOPIC = os.environ.get("NTFY_TOPIC", "unoq-sentinel-7f4c2d91")
 NTFY_SERVER = os.environ.get("NTFY_SERVER", "https://ntfy.sh")
 HONEYPOT_PORTS = {
@@ -173,6 +173,43 @@ matrix_disabled = False
 
 # ----------------------------- LED frames --------------------------------
 
+LED_WOBBLE_OFFSETS = (-2, -1, 0, 1, 2, 1, 0, -1)
+LED_FRAME_INTERVAL_SEC = 0.16
+
+# Shapes are stored in final matrix coordinates and shifted horizontally for
+# the wobble animation. All three stay inside the 8x13 matrix at every offset.
+_LED_CIRCLE = (
+    (0, 5), (0, 6), (0, 7), (0, 8),
+    (1, 4), (1, 9),
+    (2, 3), (2, 10),
+    (3, 3), (3, 10),
+    (4, 3), (4, 10),
+    (5, 3), (5, 10),
+    (6, 4), (6, 9),
+    (7, 5), (7, 6), (7, 7), (7, 8),
+)
+_LED_TRIANGLE = (
+    (0, 6),
+    (1, 5), (1, 7),
+    (2, 4), (2, 8),
+    (3, 4), (3, 8),
+    (4, 3), (4, 9),
+    (5, 3), (5, 9),
+    (6, 2), (6, 10),
+    (7, 2), (7, 3), (7, 4), (7, 5), (7, 6), (7, 7), (7, 8), (7, 9), (7, 10),
+)
+_LED_X = (
+    (0, 2), (0, 10),
+    (1, 3), (1, 9),
+    (2, 4), (2, 8),
+    (3, 5), (3, 6), (3, 7),
+    (4, 5), (4, 6), (4, 7),
+    (5, 4), (5, 8),
+    (6, 3), (6, 9),
+    (7, 2), (7, 10),
+)
+
+
 def _blank() -> list[list[int]]:
     return [[0 for _ in range(13)] for _ in range(8)]
 
@@ -182,37 +219,22 @@ def _set(frame, row, col, value=7):
         frame[row][col] = value
 
 
-def idle_frame(phase: int = 0) -> list[list[int]]:
+def _shape_frame(points: tuple[tuple[int, int], ...], offset_x: int = 0) -> list[list[int]]:
     frame = _blank()
-    # a simple radar/scanning pattern
-    for r in range(1, 7):
-        frame[r][2] = 3
-    center = 6 if phase % 2 == 0 else 7
-    for r in range(2, 6):
-        frame[r][center] = 7
-    frame[3][center - 1] = 4
-    frame[3][center + 1] = 4
+    for row, col in points:
+        _set(frame, row, col + offset_x)
     return frame
 
 
-def warning_frame() -> list[list[int]]:
-    frame = _blank()
-    # exclamation mark
-    for r in range(1, 6):
-        _set(frame, r, 6, 7)
-    _set(frame, 6, 6, 7)
-    return frame
-
-
-def critical_frame() -> list[list[int]]:
-    frame = _blank()
-    # X / threat symbol
-    for r in range(1, 7):
-        _set(frame, r, r + 2, 7)
-        _set(frame, r, 10 - r, 7)
-    for c in range(2, 11):
-        _set(frame, 7, c, 5)
-    return frame
+def led_frame(level: str, phase: int) -> list[list[int]]:
+    offset_x = LED_WOBBLE_OFFSETS[phase % len(LED_WOBBLE_OFFSETS)]
+    if level == "high":
+        points = _LED_X
+    elif level == "medium":
+        points = _LED_TRIANGLE
+    else:
+        points = _LED_CIRCLE
+    return _shape_frame(points, offset_x)
 
 
 def show_frame(frame: list[list[int]]) -> None:
@@ -228,6 +250,21 @@ def show_frame(frame: list[list[int]]) -> None:
             print(f"matrix bridge error ({matrix_failures}): {exc}", flush=True)
         if matrix_failures >= 20:
             matrix_disabled = True
+
+
+def led_animation_loop() -> None:
+    phase = 0
+    # Give the Arduino Bridge/RPC a moment to finish starting up.
+    time.sleep(0.5)
+    while True:
+        try:
+            with threat_lock:
+                level = str(threat_state.get("level", "low"))
+            show_frame(led_frame(level, phase))
+        except Exception as exc:
+            print(f"LED animation error: {exc}", flush=True)
+        phase += 1
+        time.sleep(LED_FRAME_INTERVAL_SEC)
 
 
 # ----------------------------- events ------------------------------------
@@ -547,9 +584,8 @@ def _assess(now: float) -> dict:
 def detector_loop() -> None:
     global alert_hold_until, alert_snapshot, medium_hold_until, medium_snapshot
     last_state_key = None
-    last_led_key = None
+    last_alert_level = None
     pending_high_alert = False
-    phase = 0
     while True:
         try:
             now = time.time()
@@ -592,7 +628,7 @@ def detector_loop() -> None:
             elif current_level == "low" and llm_due_at:
                 _cancel_llm_settle()
             if current_level == "high":
-                if last_led_key != "high":
+                if last_alert_level != "high":
                     pending_high_alert = True
                 # One immediate alert per high episode; rate-limit even on failure.
                 if pending_high_alert and now - last_notify_at >= NOTIFY_COOLDOWN_SEC:
@@ -607,16 +643,7 @@ def detector_loop() -> None:
             else:
                 pending_high_alert = False
 
-            led_key = current_level
-            if led_key != last_led_key:
-                last_led_key = led_key
-            if current_level == "low":
-                show_frame(idle_frame(phase))
-                phase += 1
-            elif current_level == "medium":
-                show_frame(warning_frame())
-            else:
-                show_frame(critical_frame())
+            last_alert_level = current_level
         except Exception as exc:
             print(f"detector error: {exc}", flush=True)
         time.sleep(1.0)
@@ -1374,7 +1401,6 @@ def reset_api():
         )
     with ai_notify_lock:
         last_ai_notification_signature = None
-    show_frame(idle_frame(0))
     ui.send_message("security_state", public_state())
     ui.send_message("llm_analysis", dict(llm_state))
     return {"ok": True}
@@ -1550,6 +1576,7 @@ ui.on_connect(on_ui_connect)
 
 start_honeypot()
 threading.Thread(target=detector_loop, daemon=True).start()
+threading.Thread(target=led_animation_loop, daemon=True, name="led-animation").start()
 
 print(f"UNO Q Sentinel {SENTINEL_VERSION} starting", flush=True)
 print(f"phone alert topic: {NTFY_TOPIC}", flush=True)

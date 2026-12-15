@@ -1,6 +1,6 @@
 # UNO Q Sentinel
 
-**Version: 1.2.2**
+**Version: 1.2.3**
 
 A local-first **AI honeypot and physical network threat monitor** for Arduino UNO Q.
 
@@ -18,9 +18,9 @@ microphone, or additional sensor is required.
 - Runs **Qwen3.5 0.8B locally on UNO Q** to turn a batch of events into a
   four-section incident analysis with deterministic statistics.
 - Drives the 8×13 LED matrix over Bridge/RPC:
-  - green: normal
-  - yellow: medium risk
-  - red: high risk
+  - LOW: wobbling circle
+  - MEDIUM: wobbling triangle
+  - HIGH: wobbling X
 - Sends an immediate **HIGH** risk alert to a phone through **ntfy**, once per
   high episode.
 - Sends a follow-up AI-analysis notification when the full report is ready.
@@ -485,7 +485,10 @@ Run it through `capture/run_capture.sh`; the helper needs `--user 0` and
 - Arduino UNO Q with App CLI `0.14.1`
 - `arduino:llm` default `llamacpp:Qwen3.5-0.8B-Q4_0`
 - Web dashboard served on port `7000`
-- Version 1.2.2 verified on UNO Q:
+- Version 1.2.3 verified on UNO Q:
+  - the LED animation thread ran after restart without matrix bridge errors;
+    frame tests covered the circle, triangle, and X across every ±2-column
+    wobble offset;
   - the rule-book button appears beside `REAL-TIME THREAT LEVEL`; the dialog
     opens and closes through the close button, Escape, and backdrop click, and
     was rendered at 1600×1200 and 430×900 with no browser JavaScript exceptions;
@@ -499,7 +502,7 @@ Run it through `capture/run_capture.sh`; the helper needs `--user 0` and
   - the immediate HIGH push and the AI follow-up push both returned HTTP 200
     (`notification.count = 1`, `notification.ai_count = 1`, `ai_ok = true`).
 - The scoring and notification checks were run on v1.2.0 and the LLM
-  memory-reset check on v1.2.1; those code paths are unchanged in v1.2.2.
+  memory-reset check on v1.2.1; those code paths are unchanged in v1.2.3.
 - AI analysis took roughly 66–118 seconds on the test board, in addition to
   the 10-second settle window. The rule alert and LED state do not wait for it.
 
