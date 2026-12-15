@@ -1,6 +1,6 @@
 # UNO Q Sentinel
 
-**Version: 1.2.0**
+**Version: 1.2.1**
 
 A local-first **AI honeypot and physical network threat monitor** for Arduino UNO Q.
 
@@ -146,7 +146,7 @@ without duplicating events or double-counting connections.
 
 ## AI analysis
 
-![AI analysis with deterministic statistics](docs/dashboard-v1.2.0.png)
+![AI analysis with deterministic statistics](docs/dashboard-v1.2.1.png)
 
 - The rule engine sends the immediate HIGH alert; the AI report is an
   additional, slower layer and never controls the risk score or LED level.
@@ -161,6 +161,9 @@ without duplicating events or double-counting connections.
 - Deterministic statistics (event count, ports, services, HTTP/SSH evidence,
   payload bytes, rule score split) are returned separately in
   `state.llm.stats` and shown on the dashboard.
+- The LLM brick's conversation history is cleared before each analysis, so
+  repeated incident analyses do not accumulate previous prompts. Failures log
+  the real exception and expose a sanitized copy at `state.llm.error`.
 - When an automatic HIGH analysis completes, UNO Q sends a follow-up ntfy
   notification with the four-section report. Identical analysis payloads are
   suppressed.
@@ -188,6 +191,7 @@ docs/
   dashboard-high-custom.png
   dashboard-medium.png
   dashboard-v1.2.0.png
+  dashboard-v1.2.1.png
 README.md
 THIRD_PARTY_NOTICES.md
 CHANGELOG.md
@@ -380,7 +384,7 @@ Limits enforced by the backend:
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/state` | Version, threat/score composition, LLM phase/sections/stats, ports, ntfy topic |
+| GET | `/api/state` | Version, threat/score composition, LLM phase/sections/stats/error, ports, ntfy topic |
 | GET | `/api/events` | Newest 50 stored events |
 | GET | `/api/events/export?format=json` | Download stored history as JSON |
 | GET | `/api/events/export?format=csv` | Download stored history as CSV |
@@ -473,14 +477,19 @@ Run it through `capture/run_capture.sh`; the helper needs `--user 0` and
 - Arduino UNO Q with App CLI `0.14.1`
 - `arduino:llm` default `llamacpp:Qwen3.5-0.8B-Q4_0`
 - Web dashboard served on port `7000`
-- Version 1.2.0 verified on UNO Q:
+- Version 1.2.1 verified on UNO Q:
+  - two consecutive automatic medium-risk analyses completed without an app
+    restart (82.2 s then 66.0 s), with `/api/state` reporting
+    `llm.error = null`;
   - a custom 7-port × 20-connection × 128 KB test produced
     `HIGH 100/100` (`base 85 + bonus 20`) with all five evidence categories;
   - the on-device model returned all four Chinese analysis sections plus
     deterministic statistics;
   - the immediate HIGH push and the AI follow-up push both returned HTTP 200
     (`notification.count = 1`, `notification.ai_count = 1`, `ai_ok = true`).
-- AI analysis took roughly 99–118 seconds on the test board, in addition to
+- The scoring and notification checks were run on v1.2.0; those code paths
+  are unchanged in v1.2.1.
+- AI analysis took roughly 66–118 seconds on the test board, in addition to
   the 10-second settle window. The rule alert and LED state do not wait for it.
 
 ## Third-party notices

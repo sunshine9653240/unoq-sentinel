@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.1 - 2026-12-16
+
+### Fixed
+
+- Each AI analysis now clears the Arduino LLM brick's conversation memory
+  before calling the model. Repeated analyses no longer accumulate previous
+  prompts and exceed the model's 4096-token context window.
+- LLM failures now log the real exception and expose a sanitized message in
+  `/api/state` at `llm.error` (and in the dashboard fallback) instead of only
+  the exception class name.
+
 ## 1.2.0 - 2026-12-16
 
 ### Added
@@ -19,7 +30,7 @@
 - One immediate HIGH notification per high episode (the previous 60-second
   repeat during an active alert hold is suppressed).
 - Dashboard AI metadata and deterministic statistics display.
-- Version reporting in `/api/state` and the dashboard footer.
+- Version reporting in `/api/state` and the dashboard header.
 
 ### Changed
 

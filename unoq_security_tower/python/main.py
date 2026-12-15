@@ -44,7 +44,7 @@ from event_store import (
 
 # ----------------------------- configuration -----------------------------
 
-SENTINEL_VERSION = "1.2.0"
+SENTINEL_VERSION = "1.2.1"
 NTFY_TOPIC = os.environ.get("NTFY_TOPIC", "unoq-sentinel-7f4c2d91")
 NTFY_SERVER = os.environ.get("NTFY_SERVER", "https://ntfy.sh")
 HONEYPOT_PORTS = {
@@ -140,6 +140,7 @@ llm_state = {
     "last_at": None,
     "duration_ms": None,
     "auto": False,
+    "error": None,
 }
 last_llm_at = 0.0
 last_notify_at = 0.0
@@ -911,6 +912,7 @@ def schedule_llm_analysis(
                 "started_at": _iso_now(),
                 "duration_ms": None,
                 "auto": bool(auto),
+                "error": None,
             }
         )
     ui.send_message("llm_analysis", dict(llm_state))
@@ -933,6 +935,7 @@ def _llm_worker(epoch: int, auto: bool, context_level: str | None) -> None:
     global pending_llm, pending_llm_level, pending_llm_auto
     worker_started = time.monotonic()
     success = False
+    error_info = None
     sections: dict[str, str] = {}
     stats: dict = {}
     text = ""
@@ -972,6 +975,10 @@ def _llm_worker(epoch: int, auto: bool, context_level: str | None) -> None:
                     )
             ui.send_message("llm_analysis", dict(llm_state))
             prompt = _build_llm_prompt(stats, recent[-8:], assessment)
+            # The Arduino LLM brick keeps conversation history by default.
+            # Each analysis is independent, so clear it before the next call;
+            # otherwise repeated analyses eventually exceed the 4096-token context.
+            llm.clear_memory()
             raw = llm.chat(prompt).strip()
             sections = _parse_llm_sections(raw)
             text = _compose_analysis_text(
@@ -979,6 +986,10 @@ def _llm_worker(epoch: int, auto: bool, context_level: str | None) -> None:
             )
             success = True
     except Exception as exc:
+        error_type = type(exc).__name__
+        error_full = _clean_prompt_text(str(exc), 1000) or "(no message)"
+        error_info = f"{error_type}: {error_full[:300]}"
+        print(f"LLM analysis failed ({error_type}): {error_full}", flush=True)
         with threat_lock:
             assessment = dict(threat_state)
             level = str(assessment.get("level", "low"))
@@ -986,7 +997,8 @@ def _llm_worker(epoch: int, auto: bool, context_level: str | None) -> None:
             summary = str(assessment.get("summary", ""))
         text = (
             f"規則判定：{level.upper()}（{score}/100）\n"
-            f"LLM 無法分析：{summary} ({type(exc).__name__})"
+            f"LLM 無法分析：{summary}\n"
+            f"錯誤：{error_info}"
         )
         sections = {}
         success = False
@@ -1006,6 +1018,7 @@ def _llm_worker(epoch: int, auto: bool, context_level: str | None) -> None:
                         "duration_ms": duration_ms,
                         "last_at": _iso_now(),
                         "auto": bool(auto),
+                        "error": error_info,
                     }
                 )
                 ui.send_message("llm_analysis", dict(llm_state))
@@ -1344,6 +1357,7 @@ def reset_api():
                 "last_at": None,
                 "duration_ms": None,
                 "auto": False,
+                "error": None,
             }
         )
         notify_state.update(

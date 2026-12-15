@@ -1,6 +1,6 @@
 # UNO Q Sentinel
 
-**Version: 1.2.0**
+**Version: 1.2.1**
 
 AI-assisted honeypot and physical network alert node for **Arduino UNO Q**.
 
@@ -88,10 +88,13 @@ That keeps detection predictable and keeps the phone alert path fast.
 - When an automatic HIGH analysis completes, a follow-up ntfy notification is
   sent. Manual `POST /api/analyze` runs immediately and does not send the AI
   follow-up push.
+- The LLM conversation history is cleared before each analysis, so repeated
+  analyses do not overflow the model's 4096-token context. A failed analysis
+  logs the real exception and exposes a sanitized `llm.error` in `/api/state`.
 
 On the test board, a full custom test (7 ports, 20 connections per port,
 128 KB payload) produced `HIGH 100/100` (`base 85 + bonus 20`). Automatic AI
-analysis takes roughly 99–118 seconds after its 10-second settle window; the
+analysis takes roughly 66–118 seconds after its 10-second settle window; the
 immediate HIGH push and LED state do not wait for it.
 
 ## Run on UNO Q
