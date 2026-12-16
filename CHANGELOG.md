@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.3.0 - 2026-12-16
+
+### Added
+
+- Attack analytics panel with:
+  - total events, unique sources, unique ports, and observed event period;
+  - a 60-minute per-minute event trend chart;
+  - top 5 sources with first/last seen, distinct port count, saved-report
+    count, and a recurring-source badge (source in at least two saved reports);
+  - top ports with dominant service and event-type distribution;
+  - LOW/MEDIUM/HIGH time distribution from 30-second level samples retained
+    for 24 hours.
+- `GET /api/analytics` endpoint used by the new panel.
+- `level_samples` SQLite table for LOW/MEDIUM/HIGH sampling.
+
+### Changed
+
+- `POST /api/history/clear` now also clears the level samples used by the
+  analytics panel. The clear confirmation warning was updated.
+
 ## 1.2.4 - 2026-12-16
 
 ### Added

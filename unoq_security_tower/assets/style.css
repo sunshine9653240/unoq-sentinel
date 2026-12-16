@@ -151,6 +151,49 @@ main { display: grid; grid-template-columns: minmax(0, 1.42fr) minmax(330px, .78
 .footer { display: flex; justify-content: space-between; gap: 20px; margin-top: 20px; color: #526981; font-family: var(--mono); font-size: 9px; letter-spacing: .03em; }
 .toast { position: fixed; right: 24px; bottom: 22px; padding: 10px 14px; border: 1px solid rgba(88,217,238,.35); border-radius: 8px; background: #102338; color: var(--text); font-size: 12px; opacity: 0; transform: translateY(8px); pointer-events: none; transition: .2s; }
 .toast.show { opacity: 1; transform: translateY(0); }
+.analytics-panel { margin-top: 18px; }
+.analytics-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 16px; }
+.kpi-card { min-width: 0; padding: 11px 13px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255,255,255,.018); }
+.kpi-card span { display: block; color: var(--muted); font-size: 10px; }
+.kpi-card strong { display: block; margin-top: 4px; overflow: hidden; color: var(--text); font-family: var(--mono); font-size: 20px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.kpi-card .kpi-range { color: #c7d7e6; font-size: 12px; font-weight: 400; line-height: 1.35; white-space: normal; }
+.analytics-grid { display: grid; grid-template-columns: 1.3fr .8fr 1fr; gap: 12px; margin-top: 14px; }
+.analytics-card { min-width: 0; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255,255,255,.018); }
+.analytics-trend { grid-column: span 2; }
+.analytics-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.analytics-card-head .mini-status { margin-top: 0; }
+.analytics-card h3 { margin: 6px 0 0; font-size: 14px; letter-spacing: 0; }
+.trend-chart { display: flex; align-items: flex-end; gap: 2px; height: 112px; margin-top: 14px; padding: 6px 2px 0; border-bottom: 1px solid var(--line); }
+.trend-bar { flex: 1; min-width: 2px; height: 2px; border-radius: 2px 2px 0 0; background: rgba(255,255,255,.08); transition: height .2s; }
+.trend-bar.has-events { background: linear-gradient(180deg, var(--cyan), rgba(88,217,238,.3)); }
+.trend-axis { display: flex; justify-content: space-between; margin-top: 6px; color: var(--muted); font-family: var(--mono); font-size: 8px; }
+.rank-list { display: flex; flex-direction: column; gap: 11px; margin-top: 12px; }
+.rank-row { min-width: 0; }
+.rank-top { display: flex; align-items: center; gap: 6px; }
+.rank-index { flex: 0 0 17px; color: var(--muted); font-family: var(--mono); font-size: 9px; text-align: right; }
+.rank-name { flex: 1; min-width: 0; overflow: hidden; color: #c7d7e6; font-family: var(--mono); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.rank-count { flex: 0 0 auto; color: var(--text); font-family: var(--mono); font-size: 11px; }
+.rank-track { height: 5px; margin-top: 5px; overflow: hidden; border-radius: 999px; background: rgba(255,255,255,.06); }
+.rank-track span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--cyan), rgba(88,217,238,.35)); }
+.rank-meta { margin-top: 4px; color: var(--muted); font-size: 9px; line-height: 1.5; overflow-wrap: anywhere; }
+.repeat-badge { display: inline-flex; align-items: center; padding: 1px 5px; border: 1px solid rgba(255,159,90,.3); border-radius: 4px; color: var(--orange); font-family: var(--mono); font-size: 8px; white-space: nowrap; }
+.port-service { color: var(--muted); font-family: var(--sans); font-size: 9px; }
+.type-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 13px; }
+.type-pill { display: inline-flex; align-items: center; gap: 6px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 7px; color: var(--muted); font-family: var(--mono); font-size: 9px; overflow-wrap: anywhere; }
+.type-pill b { color: var(--text); font-weight: 500; }
+.level-bars { display: flex; flex-direction: column; gap: 11px; margin-top: 14px; }
+.level-row { display: grid; grid-template-columns: 48px minmax(0, 1fr) 44px; gap: 8px; align-items: center; }
+.level-label { font-family: var(--mono); font-size: 9px; letter-spacing: .04em; }
+.level-label.low { color: var(--lime); }
+.level-label.medium { color: var(--yellow); }
+.level-label.high { color: var(--red); }
+.level-track { height: 8px; overflow: hidden; border-radius: 999px; background: rgba(255,255,255,.06); }
+.level-fill { height: 100%; border-radius: inherit; }
+.level-fill.low { background: var(--lime); }
+.level-fill.medium { background: var(--yellow); }
+.level-fill.high { background: var(--red); }
+.level-pct { color: var(--muted); font-family: var(--mono); font-size: 9px; text-align: right; }
+.analytics-empty { padding: 18px 8px; border: 1px dashed var(--line); border-radius: 8px; color: var(--muted); font-size: 11px; text-align: center; }
 body.rules-open { overflow: hidden; }
 .rules-modal { position: fixed; inset: 0; z-index: 80; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(3,10,18,.82); backdrop-filter: blur(7px); animation: rules-fade .16s ease-out; }
 .rules-modal[hidden] { display: none; }
@@ -206,6 +249,8 @@ body.rules-open { overflow: hidden; }
   main { grid-template-columns: 1fr; }
   .side-column { display: grid; grid-template-columns: 1fr 1fr; }
   .notify-panel { grid-column: 1 / -1; }
+  .analytics-grid { grid-template-columns: 1fr 1fr; }
+  .analytics-trend { grid-column: 1 / -1; }
 }
 @media (max-width: 620px) {
   .app-shell { width: calc(100% - 20px); padding-top: 14px; }
@@ -224,6 +269,11 @@ body.rules-open { overflow: hidden; }
   .side-column { grid-template-columns: 1fr; }
   .notify-panel { grid-column: auto; }
   .footer { display: block; line-height: 1.7; }
+  .analytics-kpis { grid-template-columns: 1fr 1fr; }
+  .analytics-grid { grid-template-columns: 1fr; }
+  .analytics-trend { grid-column: auto; }
+  .analytics-card { padding: 12px; }
+  .trend-chart { height: 88px; }
   .rules-modal { padding: 10px; }
   .rules-dialog { max-height: 92vh; padding: 16px; border-radius: 14px; }
   .threat-head-left { gap: 6px; }

@@ -1,6 +1,6 @@
 # UNO Q Sentinel
 
-**Version: 1.2.4**
+**Version: 1.3.0**
 
 A local-first **AI honeypot and physical network threat monitor** for Arduino UNO Q.
 
@@ -96,6 +96,8 @@ Rule engine
 - Dashboard event timeline and AI analyst card
 - **說明** button beside `REAL-TIME THREAT LEVEL` opens a built-in rule book
   with trigger thresholds, score definitions, level bands, and examples
+- Attack analytics panel: top sources, top ports, event-type mix, 60-minute
+  trend chart, and sampled LOW/MEDIUM/HIGH time distribution
 - SQLite-backed event history (newest 2,000 events, survives App restarts)
   with JSON and CSV export
 - AI analyses with event data are saved as SQLite incident reports and can be
@@ -189,7 +191,7 @@ The same thresholds and scores are available in the dashboard from the
 unoq_security_tower/
   app.yaml
   python/main.py              honeypot, rules, API, LLM, LED, ntfy
-  python/event_store.py       SQLite event/report storage and export helpers
+  python/event_store.py       SQLite event/report/analytics storage and export helpers
   python/report_render.py     standalone HTML/Markdown report renderer
   assets/                     dashboard UI
   sketch/sketch.ino           Bridge/RPC LED matrix driver
@@ -206,6 +208,7 @@ docs/
   dashboard-v1.2.1.png
   rules-book.png
   report-example.png
+  analytics-panel.png
 README.md
 THIRD_PARTY_NOTICES.md
 CHANGELOG.md
@@ -404,9 +407,10 @@ Limits enforced by the backend:
 | GET | `/api/events/export?format=csv` | Download stored history as CSV |
 | GET | `/api/analyses?limit=20` | List saved AI incident report metadata |
 | GET | `/api/analyses/export?format=html\|md&id=N` | Download a saved AI incident report (defaults to the latest) |
-| POST | `/api/history/clear` | Delete stored events and saved AI reports |
+| GET | `/api/analytics` | Source, port, event-type, trend, and level analytics |
+| POST | `/api/history/clear` | Delete stored events, saved AI reports, and level samples |
 | POST | `/event` | Ingest external router/Syslog/pcap events |
-| POST | `/api/reset` | Reset live threat state to LOW; keep event history and reports |
+| POST | `/api/reset` | Reset live threat state to LOW; keep events, reports, and level samples |
 | POST | `/api/simulate` | High-risk preset |
 | POST | `/api/simulate-medium` | Medium-risk preset |
 | POST | `/api/simulate-flood` | Single-port flood preset |
@@ -428,13 +432,15 @@ curl -X POST http://<BOARD_IP>:7000/event \
 - Keeps the newest 2,000 events by timestamp; older rows are pruned
   automatically. The database uses WAL mode.
 - The live rule engine keeps using its in-memory window. `/api/reset` clears
-  that live state without deleting persisted events or saved reports.
+  that live state without deleting persisted events, saved reports, or level
+  samples.
 - The dashboard shows the newest 50 stored events after a reload and has
   buttons to download JSON/CSV or clear the history.
 - CSV export includes all stored fields, a UTF-8 BOM, and neutralises cells
   that could be interpreted as spreadsheet formulas.
 - The dashboard's **重置狀態** button resets live detection state and keeps
-  history; **清除歷史** deletes stored events and saved AI reports.
+  history; **清除歷史** deletes stored events, saved AI reports, and level
+  samples.
 
 ## AI incident reports (v1.2.4)
 
@@ -447,7 +453,7 @@ curl -X POST http://<BOARD_IP>:7000/event \
 - The dashboard's **INCIDENT REPORTS** selector lets you choose a saved report
   and download it as a self-contained HTML file or Markdown. The report
   survives App restarts; `/api/reset` preserves it, while **清除歷史** clears
-  reports together with events.
+  reports together with events and level samples.
 - Report endpoints:
   - `GET /api/analyses?limit=20`
   - `GET /api/analyses/export?format=html&id=1`
@@ -456,6 +462,26 @@ curl -X POST http://<BOARD_IP>:7000/event \
   fields, sends a restrictive CSP header, and is print-friendly.
 
 ![Example incident report](docs/report-example.png)
+
+## Attack analytics (v1.3.0)
+
+- The dashboard's **ATTACK ANALYTICS** panel and `GET /api/analytics` expose:
+  - total retained events, unique sources, unique ports, and the observed
+    event period;
+  - a 60-minute event trend in one-minute buckets;
+  - the top 5 sources with first/last seen, distinct-port count, saved-report
+    count, and a **重複來源** badge when a source is the primary source in at
+    least two saved AI reports;
+  - the top 8 ports with their dominant service, and the event-type mix.
+- LOW/MEDIUM/HIGH time distribution is computed from a 30-second level sample
+  kept for 24 hours. A sample row stores only timestamp, level, and score.
+  Sampling starts when v1.3.0 runs, so older events are not reconstructed.
+- `/api/reset` preserves these samples. **清除歷史** clears them along with
+  events and AI reports.
+- The analytics panel refreshes every 15 seconds and has no external chart or
+  JavaScript dependencies.
+
+![Attack analytics panel](docs/analytics-panel.png)
 
 ## Detection scope
 
@@ -514,31 +540,32 @@ Run it through `capture/run_capture.sh`; the helper needs `--user 0` and
 - Arduino UNO Q with App CLI `0.14.1`
 - `arduino:llm` default `llamacpp:Qwen3.5-0.8B-Q4_0`
 - Web dashboard served on port `7000`
-- Version 1.2.4 verified on UNO Q:
-  - an automatic medium-risk analysis saved report #1 (5 events); the report
-    survived an App restart; `/api/analyses` returned it and both HTML/Markdown
-    downloads returned HTTP 200 with attachment headers;
-  - the dashboard showed the saved report with both download buttons, producing
-    `/api/analyses/export?format=html&id=1` and
-    `/api/analyses/export?format=md&id=1` without browser JavaScript exceptions;
-  - the LED animation thread ran after restart without matrix bridge errors;
-    frame tests covered the circle, triangle, and X across every ±2-column
-    wobble offset;
-  - the rule-book button appears beside `REAL-TIME THREAT LEVEL`; the dialog
-    opens and closes through the close button, Escape, and backdrop click, and
-    was rendered at 1600×1200 and 430×900 with no browser JavaScript exceptions;
-  - two consecutive automatic medium-risk analyses completed without an app
-    restart (82.2 s then 66.0 s), with `/api/state` reporting
-    `llm.error = null`;
-  - a custom 7-port × 20-connection × 128 KB test produced
-    `HIGH 100/100` (`base 85 + bonus 20`) with all five evidence categories;
-  - the on-device model returned all four Chinese analysis sections plus
-    deterministic statistics;
-  - the immediate HIGH push and the AI follow-up push both returned HTTP 200
-    (`notification.count = 1`, `notification.ai_count = 1`, `ai_ok = true`).
-- The scoring and notification checks were run on v1.2.0, the LLM
-  memory-reset check on v1.2.1, the rule-book UI on v1.2.2, and the LED
-  animation on v1.2.3; those code paths are unchanged in v1.2.4.
+- Version 1.3.0 verified on UNO Q:
+  - `/api/analytics` returned 545 retained events, 2 sources, 8 ports, 60
+    one-minute trend points, top sources, top ports, event-type counts, and
+    level samples;
+  - after a second medium-risk analysis saved report #2, the top source
+    `127.0.0.1` showed `reports = 2` and `recurring = true`; the level mix was
+    LOW 70% / MEDIUM 30% across 10 samples at the time of the check;
+  - the analytics panel rendered all cards at 1600×1200 and 430×900 with no
+    browser JavaScript exceptions; the report selector offered both saved
+    reports;
+  - after restarting the App, both saved reports and the collected level
+    samples remained in SQLite (16 samples at the check);
+  - the report data remained available through `/api/analyses` and both
+    HTML/Markdown downloads returned HTTP 200 with attachment headers.
+- Report checks on v1.2.4: an automatic medium-risk analysis saved report #1
+  (5 events), the report survived an App restart, and the dashboard showed its
+  HTML/Markdown export URLs.
+- Earlier feature checks: scoring and notifications on v1.2.0, LLM
+  memory-reset on v1.2.1, rule-book UI on v1.2.2, and LED animation on v1.2.3.
+  The LED thread starts after restart; frame tests covered the circle, triangle,
+  and X across every ±2-column wobble offset.
+- A custom 7-port × 20-connection × 128 KB test produced `HIGH 100/100`
+  (`base 85 + bonus 20`) with all five evidence categories. The on-device model
+  returned all four Chinese analysis sections plus deterministic statistics,
+  and the immediate HIGH push and the AI follow-up push both returned HTTP 200
+  (`notification.count = 1`, `notification.ai_count = 1`, `ai_ok = true`).
 - AI analysis took roughly 66–118 seconds on the test board, in addition to
   the 10-second settle window. The rule alert and LED state do not wait for it.
 

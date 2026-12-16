@@ -22,6 +22,7 @@ from typing import Any
 DEFAULT_DB_PATH = "/app/data/sentinel_events.db"
 DEFAULT_RETENTION_LIMIT = 2000
 DEFAULT_ANALYSIS_LIMIT = 200
+DEFAULT_LEVEL_SAMPLE_WINDOW_SEC = 24 * 60 * 60
 
 CSV_FIELDS = (
     "id",
@@ -55,6 +56,13 @@ def _int_or_none(value: Any) -> int | None:
     try:
         return int(value)
     except (TypeError, ValueError):
+        return None
+
+
+def _iso_from_epoch(value: Any) -> str | None:
+    try:
+        return datetime.fromtimestamp(float(value), UTC).isoformat(timespec="milliseconds")
+    except (TypeError, ValueError, OSError):
         return None
 
 
@@ -116,10 +124,12 @@ class EventStore:
         path: str = DEFAULT_DB_PATH,
         retention_limit: int = DEFAULT_RETENTION_LIMIT,
         analysis_limit: int = DEFAULT_ANALYSIS_LIMIT,
+        level_sample_window_sec: int = DEFAULT_LEVEL_SAMPLE_WINDOW_SEC,
     ) -> None:
         self.path = str(path)
         self.retention_limit = max(1, int(retention_limit))
         self.analysis_limit = max(1, int(analysis_limit))
+        self.level_sample_window_sec = max(60, int(level_sample_window_sec))
         self._lock = threading.RLock()
         self._closed = False
 
@@ -139,6 +149,7 @@ class EventStore:
         with self._lock:
             self._prune_locked()
             self._prune_analyses_locked()
+            self._prune_level_samples_locked()
             self._conn.commit()
 
     def _create_schema(self) -> None:
@@ -184,6 +195,14 @@ class EventStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_analyses_ts
                     ON analyses(ts DESC, id DESC);
+                CREATE TABLE IF NOT EXISTS level_samples (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ts REAL NOT NULL,
+                    level TEXT NOT NULL,
+                    score INTEGER
+                );
+                CREATE INDEX IF NOT EXISTS idx_level_samples_ts
+                    ON level_samples(ts DESC);
                 """
             )
             self._conn.commit()
@@ -222,6 +241,13 @@ class EventStore:
             )
             """,
             (excess,),
+        )
+
+    def _prune_level_samples_locked(self, now: float | None = None) -> None:
+        cutoff = (time.time() if now is None else float(now)) - self.level_sample_window_sec
+        self._conn.execute(
+            "DELETE FROM level_samples WHERE ts < ?",
+            (cutoff,),
         )
 
     def add(self, event: dict[str, Any]) -> None:
@@ -501,6 +527,233 @@ class EventStore:
             return None
         return self.get_analysis(int(row[0]))
 
+    def add_level_sample(
+        self,
+        level: Any,
+        score: Any = None,
+        ts: float | None = None,
+    ) -> None:
+        if self._closed:
+            return
+        try:
+            sample_ts = time.time() if ts is None else float(ts)
+        except (TypeError, ValueError):
+            sample_ts = time.time()
+        level_value = _text_or_none(level) or "low"
+        with self._lock:
+            if self._closed:
+                return
+            self._conn.execute(
+                "INSERT INTO level_samples (ts, level, score) VALUES (?, ?, ?)",
+                (sample_ts, level_value, _int_or_none(score)),
+            )
+            self._prune_level_samples_locked(sample_ts)
+            self._conn.commit()
+
+    def _level_distribution(
+        self,
+        sample_rows: list[tuple[Any, Any]],
+    ) -> dict[str, Any]:
+        counts = {
+            str(level): int(count)
+            for level, count in sample_rows
+            if level is not None
+        }
+        total = sum(counts.values())
+        levels = []
+        for level in ("low", "medium", "high"):
+            samples = counts.get(level, 0)
+            levels.append(
+                {
+                    "level": level,
+                    "samples": samples,
+                    "pct": round(samples * 100.0 / total, 1) if total else 0.0,
+                }
+            )
+        return {
+            "window_sec": self.level_sample_window_sec,
+            "sample_count": total,
+            "levels": levels,
+        }
+
+    def level_sample_distribution(self, now: float | None = None) -> dict[str, Any]:
+        now_value = time.time() if now is None else float(now)
+        cutoff = now_value - self.level_sample_window_sec
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT level, COUNT(*)
+                FROM level_samples
+                WHERE ts >= ?
+                GROUP BY level
+                """,
+                (cutoff,),
+            ).fetchall()
+        return self._level_distribution(rows)
+
+    def analytics(
+        self,
+        now: float | None = None,
+        trend_minutes: int = 60,
+        top_sources: int = 5,
+        top_ports: int = 8,
+        top_events: int = 8,
+    ) -> dict[str, Any]:
+        now_value = time.time() if now is None else float(now)
+        trend_minutes = max(1, min(int(trend_minutes), 1440))
+        top_sources = max(1, min(int(top_sources), 50))
+        top_ports = max(1, min(int(top_ports), 50))
+        top_events = max(1, min(int(top_events), 50))
+        window_start = (int(now_value // 60) * 60) - (trend_minutes - 1) * 60
+        level_cutoff = now_value - self.level_sample_window_sec
+
+        with self._lock:
+            totals_row = self._conn.execute(
+                """
+                SELECT COUNT(*), COUNT(DISTINCT source), COUNT(DISTINCT port),
+                       MIN(ts), MAX(ts)
+                FROM events
+                """
+            ).fetchone()
+            source_rows = self._conn.execute(
+                """
+                SELECT source, COUNT(*) AS count, MIN(ts), MAX(ts),
+                       COUNT(DISTINCT port) AS ports
+                FROM events
+                WHERE source IS NOT NULL AND source != ''
+                GROUP BY source
+                ORDER BY count DESC, source ASC
+                LIMIT ?
+                """,
+                (top_sources,),
+            ).fetchall()
+            report_rows = self._conn.execute(
+                """
+                SELECT source, COUNT(*)
+                FROM analyses
+                WHERE source IS NOT NULL AND source != ''
+                GROUP BY source
+                """
+            ).fetchall()
+            port_rows = self._conn.execute(
+                """
+                SELECT port, COUNT(*) AS count
+                FROM events
+                WHERE port IS NOT NULL
+                GROUP BY port
+                ORDER BY count DESC, port ASC
+                LIMIT ?
+                """,
+                (top_ports,),
+            ).fetchall()
+            port_service_rows = self._conn.execute(
+                """
+                SELECT port, service, COUNT(*) AS count
+                FROM events
+                WHERE port IS NOT NULL
+                GROUP BY port, service
+                ORDER BY port ASC, count DESC, service ASC
+                """
+            ).fetchall()
+            event_rows = self._conn.execute(
+                """
+                SELECT event, COUNT(*) AS count
+                FROM events
+                WHERE event IS NOT NULL AND event != ''
+                GROUP BY event
+                ORDER BY count DESC, event ASC
+                LIMIT ?
+                """,
+                (top_events,),
+            ).fetchall()
+            trend_rows = self._conn.execute(
+                """
+                SELECT CAST(ts / 60 AS INTEGER) AS bucket, COUNT(*)
+                FROM events
+                WHERE ts >= ?
+                GROUP BY bucket
+                """,
+                (window_start,),
+            ).fetchall()
+            sample_rows = self._conn.execute(
+                """
+                SELECT level, COUNT(*)
+                FROM level_samples
+                WHERE ts >= ?
+                GROUP BY level
+                """,
+                (level_cutoff,),
+            ).fetchall()
+
+        report_counts = {str(source): int(count) for source, count in report_rows}
+        service_by_port: dict[Any, str | None] = {}
+        for port, service, _count in port_service_rows:
+            service_by_port.setdefault(port, _text_or_none(service))
+
+        totals = {
+            "events": int(totals_row[0]) if totals_row else 0,
+            "sources": int(totals_row[1]) if totals_row else 0,
+            "ports": int(totals_row[2]) if totals_row else 0,
+            "first_seen": _iso_from_epoch(totals_row[3]) if totals_row else None,
+            "last_seen": _iso_from_epoch(totals_row[4]) if totals_row else None,
+        }
+
+        sources = []
+        for source, count, first_ts, last_ts, ports in source_rows:
+            report_count = report_counts.get(str(source), 0)
+            sources.append(
+                {
+                    "source": str(source),
+                    "count": int(count),
+                    "first_seen": _iso_from_epoch(first_ts),
+                    "last_seen": _iso_from_epoch(last_ts),
+                    "ports": int(ports or 0),
+                    "reports": report_count,
+                    "recurring": report_count >= 2,
+                }
+            )
+
+        ports = [
+            {
+                "port": int(port),
+                "service": service_by_port.get(port),
+                "count": int(count),
+            }
+            for port, count in port_rows
+        ]
+        event_types = [
+            {"event": str(event), "count": int(count)}
+            for event, count in event_rows
+        ]
+
+        trend_counts = {
+            int(bucket) * 60: int(count)
+            for bucket, count in trend_rows
+            if bucket is not None
+        }
+        trend_points = []
+        for minute in range(window_start, window_start + trend_minutes * 60, 60):
+            trend_points.append(
+                {
+                    "ts": int(minute),
+                    "count": trend_counts.get(int(minute), 0),
+                }
+            )
+
+        return {
+            "generated_at": _iso_from_epoch(now_value),
+            "totals": totals,
+            "trend": {
+                "window_minutes": trend_minutes,
+                "bucket_sec": 60,
+                "points": trend_points,
+            },
+            "top_sources": sources,
+            "top_ports": ports,
+            "event_types": event_types,
+            "levels": self._level_distribution(sample_rows),
+        }
+
     def clear(self) -> int:
         with self._lock:
             cursor = self._conn.execute("DELETE FROM events")
@@ -510,6 +763,12 @@ class EventStore:
     def clear_analyses(self) -> int:
         with self._lock:
             cursor = self._conn.execute("DELETE FROM analyses")
+            self._conn.commit()
+            return int(cursor.rowcount or 0)
+
+    def clear_level_samples(self) -> int:
+        with self._lock:
+            cursor = self._conn.execute("DELETE FROM level_samples")
             self._conn.commit()
             return int(cursor.rowcount or 0)
 

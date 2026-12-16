@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>UNO Q Sentinel</title>
-  <link rel="stylesheet" href="style.css?v=10">
+  <link rel="stylesheet" href="style.css?v=12">
   <script src="libs/socket.io.min.js"></script>
   <script src="libs/arduino.js"></script>
 </head>
@@ -15,7 +15,7 @@
         <div class="brand-mark">◈</div>
         <div>
           <div class="brand-kicker">ARDUINO UNO Q · SECURITY NODE</div>
-          <h1>UNO Q <span>Sentinel</span> <small class="version-tag" id="appVersion">v1.2.4</small></h1>
+          <h1>UNO Q <span>Sentinel</span> <small class="version-tag" id="appVersion">v1.3.0</small></h1>
         </div>
       </div>
       <div class="topbar-right">
@@ -168,6 +168,76 @@
       </aside>
     </main>
 
+    <section class="panel analytics-panel" id="analyticsPanel">
+      <div class="panel-heading">
+        <div>
+          <span class="eyebrow">ATTACK ANALYTICS</span>
+          <h2>來源與趨勢</h2>
+        </div>
+        <span class="mini-status" id="analyticsUpdated">更新中...</span>
+      </div>
+      <div class="analytics-kpis">
+        <div class="kpi-card"><span>總事件</span><strong id="analyticsEvents">0</strong></div>
+        <div class="kpi-card"><span>來源</span><strong id="analyticsSources">0</strong></div>
+        <div class="kpi-card"><span>端口</span><strong id="analyticsPorts">0</strong></div>
+        <div class="kpi-card"><span>事件期間</span><strong class="kpi-range" id="analyticsRange">--</strong></div>
+      </div>
+      <div class="analytics-grid">
+        <div class="analytics-card analytics-trend">
+          <div class="analytics-card-head">
+            <div>
+              <span class="eyebrow">EVENT TREND</span>
+              <h3>每分鐘事件數</h3>
+            </div>
+            <span class="mini-status" id="trendSummary">--</span>
+          </div>
+          <div class="trend-chart" id="trendChart" role="img" aria-label="近 60 分鐘每分鐘事件數長條圖"></div>
+          <div class="trend-axis" id="trendAxis"></div>
+        </div>
+        <div class="analytics-card">
+          <div class="analytics-card-head">
+            <div>
+              <span class="eyebrow">LEVEL MIX</span>
+              <h3>等級時間分布</h3>
+            </div>
+            <span class="mini-status" id="levelSummary">取樣中</span>
+          </div>
+          <div class="level-bars" id="levelBars"></div>
+          <div class="tiny-note" id="levelNote">每 30 秒取樣，保留最近 24 小時。</div>
+        </div>
+        <div class="analytics-card">
+          <div class="analytics-card-head">
+            <div>
+              <span class="eyebrow">SOURCES</span>
+              <h3>前 5 名來源</h3>
+            </div>
+            <span class="mini-status">全部保留事件</span>
+          </div>
+          <div class="rank-list" id="sourceRank"></div>
+        </div>
+        <div class="analytics-card">
+          <div class="analytics-card-head">
+            <div>
+              <span class="eyebrow">PORTS</span>
+              <h3>熱門端口</h3>
+            </div>
+            <span class="mini-status">事件數</span>
+          </div>
+          <div class="rank-list" id="portRank"></div>
+        </div>
+        <div class="analytics-card">
+          <div class="analytics-card-head">
+            <div>
+              <span class="eyebrow">EVENT TYPES</span>
+              <h3>事件類型分布</h3>
+            </div>
+            <span class="mini-status">全部保留事件</span>
+          </div>
+          <div class="type-chips" id="eventTypeList"></div>
+        </div>
+      </div>
+    </section>
+
     <footer class="footer">
       <span>UNO Q SENTINEL · local-first honeypot & physical alert node</span>
       <span>被動範圍：送到本機的流量、廣播／多播、Honeypot 事件</span>
@@ -253,6 +323,6 @@
     </section>
   </div>
   <div class="toast" id="toast"></div>
-  <script src="app.js?v=11"></script>
+  <script src="app.js?v=13"></script>
 </body>
 </html>

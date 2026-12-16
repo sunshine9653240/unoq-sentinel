@@ -50,6 +50,37 @@ function formatReportTime(iso) {
   }
 }
 
+function formatAnalyticsRange(firstIso, lastIso) {
+  if (!firstIso || !lastIso) return "—";
+  const first = new Date(firstIso);
+  const last = new Date(lastIso);
+  const firstText = formatReportTime(firstIso);
+  if (
+    !Number.isNaN(first.getTime()) &&
+    !Number.isNaN(last.getTime()) &&
+    first.toDateString() === last.toDateString()
+  ) {
+    return `${firstText} – ${last.toLocaleTimeString("zh-Hant", {
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    })}`;
+  }
+  return `${firstText} – ${formatReportTime(lastIso)}`;
+}
+
+function formatEpochTime(seconds) {
+  try {
+    return new Date(Number(seconds) * 1000).toLocaleTimeString("zh-Hant", {
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    });
+  } catch {
+    return "--:--";
+  }
+}
+
 function formatUptime(seconds) {
   const s = Number(seconds || 0);
   if (s < 60) return `${s}s`;
@@ -346,6 +377,198 @@ function downloadAnalysisReport(format) {
   link.remove();
 }
 
+function emptyPlaceholder(text) {
+  const element = document.createElement("div");
+  element.className = "analytics-empty";
+  element.textContent = text;
+  return element;
+}
+
+function renderTrend(trend) {
+  const chart = $("trendChart");
+  const axis = $("trendAxis");
+  const points = Array.isArray(trend.points) ? trend.points : [];
+  const minutes = Number(trend.window_minutes || 60);
+  const total = points.reduce((sum, point) => sum + (Number(point.count) || 0), 0);
+  chart.innerHTML = "";
+  axis.innerHTML = "";
+  $("trendSummary").textContent = `${minutes} 分鐘共 ${total} 筆`;
+  chart.setAttribute(
+    "aria-label",
+    `近 ${minutes} 分鐘每分鐘事件數，共 ${total} 筆`
+  );
+  if (!points.length) {
+    chart.appendChild(emptyPlaceholder("沒有趨勢資料"));
+    return;
+  }
+  const maxCount = Math.max(...points.map((point) => Number(point.count) || 0), 1);
+  for (const point of points) {
+    const count = Number(point.count) || 0;
+    const bar = document.createElement("div");
+    bar.className = `trend-bar${count ? " has-events" : ""}`;
+    bar.style.height = count ? `${Math.max(4, (count / maxCount) * 100)}%` : "2px";
+    bar.title = `${formatEpochTime(point.ts)} · ${count} 筆`;
+    chart.appendChild(bar);
+  }
+  const indexes = [...new Set([0, Math.floor(points.length / 2), points.length - 1])];
+  for (const index of indexes) {
+    const label = document.createElement("span");
+    label.textContent = formatEpochTime(points[index].ts);
+    axis.appendChild(label);
+  }
+}
+
+function renderSources(items) {
+  const list = $("sourceRank");
+  list.innerHTML = "";
+  if (!items.length) {
+    list.appendChild(emptyPlaceholder("尚無來源事件"));
+    return;
+  }
+  const maxCount = Math.max(...items.map((item) => Number(item.count) || 0), 1);
+  items.forEach((item, index) => {
+    const count = Number(item.count) || 0;
+    const width = Math.max(2, (count / maxCount) * 100);
+    const meta = [`端口 ${Number(item.ports) || 0}`];
+    if (Number(item.reports) > 0) meta.push(`報告 ${Number(item.reports)} 次`);
+    if (item.first_seen) meta.push(`首次 ${formatReportTime(item.first_seen)}`);
+    if (item.last_seen) meta.push(`最近 ${formatReportTime(item.last_seen)}`);
+    const badge = item.recurring
+      ? '<span class="repeat-badge" title="出現在 2 次以上的已保存分析">重複來源</span>'
+      : "";
+    const row = document.createElement("div");
+    row.className = "rank-row";
+    row.innerHTML = `
+      <div class="rank-top">
+        <span class="rank-index">${index + 1}</span>
+        <span class="rank-name" title="${escapeHtml(item.source)}">${escapeHtml(item.source)}</span>
+        ${badge}
+        <span class="rank-count">${count}</span>
+      </div>
+      <div class="rank-track"><span style="width:${width}%"></span></div>
+      <div class="rank-meta">${escapeHtml(meta.join(" · "))}</div>
+    `;
+    list.appendChild(row);
+  });
+}
+
+function renderPorts(items) {
+  const list = $("portRank");
+  list.innerHTML = "";
+  if (!items.length) {
+    list.appendChild(emptyPlaceholder("尚無端口事件"));
+    return;
+  }
+  const maxCount = Math.max(...items.map((item) => Number(item.count) || 0), 1);
+  items.forEach((item, index) => {
+    const count = Number(item.count) || 0;
+    const width = Math.max(2, (count / maxCount) * 100);
+    const service = item.service
+      ? `<span class="port-service">${escapeHtml(item.service)}</span>`
+      : "";
+    const row = document.createElement("div");
+    row.className = "rank-row";
+    row.innerHTML = `
+      <div class="rank-top">
+        <span class="rank-index">${index + 1}</span>
+        <span class="rank-name">:${Number(item.port) || 0}</span>
+        ${service}
+        <span class="rank-count">${count}</span>
+      </div>
+      <div class="rank-track"><span style="width:${width}%"></span></div>
+    `;
+    list.appendChild(row);
+  });
+}
+
+function renderEventTypes(items) {
+  const list = $("eventTypeList");
+  list.innerHTML = "";
+  if (!items.length) {
+    list.appendChild(emptyPlaceholder("尚無事件類型"));
+    return;
+  }
+  for (const item of items) {
+    const pill = document.createElement("span");
+    pill.className = "type-pill";
+    pill.textContent = String(item.event ?? "—");
+    const count = document.createElement("b");
+    count.textContent = String(Number(item.count) || 0);
+    pill.appendChild(count);
+    list.appendChild(pill);
+  }
+}
+
+function renderLevels(levels) {
+  const bars = $("levelBars");
+  const sampleCount = Number(levels.sample_count || 0);
+  const windowHours = Math.max(1, Math.round(Number(levels.window_sec || 0) / 3600));
+  const sampleInterval = Number(levels.sample_interval_sec || 0);
+  bars.innerHTML = "";
+  $("levelSummary").textContent = sampleCount
+    ? `最近 ${windowHours} 小時`
+    : "取樣中";
+  if (sampleCount) {
+    $("levelNote").textContent =
+      `每 ${sampleInterval || "?"} 秒取樣，保留最近 ${windowHours} 小時` +
+      `（${sampleCount} 個樣本）。`;
+  } else {
+    $("levelNote").textContent =
+      sampleInterval
+        ? `每 ${sampleInterval} 秒取樣，保留最近 ${windowHours} 小時。`
+        : "尚未累積等級取樣資料。";
+    bars.appendChild(emptyPlaceholder("尚未累積等級取樣資料"));
+    return;
+  }
+  const labelMap = { low: "LOW", medium: "MEDIUM", high: "HIGH" };
+  for (const item of Array.isArray(levels.levels) ? levels.levels : []) {
+    const key = Object.hasOwn(labelMap, item.level) ? item.level : "low";
+    const pct = Math.max(0, Math.min(100, Number(item.pct) || 0));
+    const row = document.createElement("div");
+    row.className = "level-row";
+    row.innerHTML = `
+      <span class="level-label ${key}">${labelMap[key]}</span>
+      <div class="level-track"><div class="level-fill ${key}" style="width:${pct}%"></div></div>
+      <span class="level-pct">${pct.toFixed(1)}%</span>
+    `;
+    bars.appendChild(row);
+  }
+}
+
+function renderAnalytics(data) {
+  if (!data) return;
+  const totals = data.totals || {};
+  $("analyticsEvents").textContent = String(Number(totals.events) || 0);
+  $("analyticsSources").textContent = String(Number(totals.sources) || 0);
+  $("analyticsPorts").textContent = String(Number(totals.ports) || 0);
+  if (totals.first_seen && totals.last_seen) {
+    $("analyticsRange").textContent = formatAnalyticsRange(
+      totals.first_seen,
+      totals.last_seen
+    );
+  } else {
+    $("analyticsRange").textContent = "—";
+  }
+  $("analyticsUpdated").textContent = data.generated_at
+    ? `更新 ${formatEventTime(data.generated_at)}`
+    : "已更新";
+  renderTrend(data.trend || {});
+  renderSources(Array.isArray(data.top_sources) ? data.top_sources : []);
+  renderPorts(Array.isArray(data.top_ports) ? data.top_ports : []);
+  renderEventTypes(Array.isArray(data.event_types) ? data.event_types : []);
+  renderLevels(data.levels || {});
+}
+
+async function refreshAnalytics() {
+  try {
+    const data = await fetchJson("/api/analytics");
+    renderAnalytics(data);
+  } catch {
+    const status = $("analyticsUpdated");
+    if (status) status.textContent = "更新失敗";
+  }
+}
+
 function showToast(message) {
   const toast = $("toast");
   toast.textContent = message;
@@ -364,6 +587,7 @@ ui.on_connect(() => {
   refreshState();
   refreshEvents();
   refreshAnalyses();
+  refreshAnalytics();
 });
 ui.on_disconnect(() => updateConnection(false));
 ui.on_message("security_state", applyState);
@@ -510,7 +734,7 @@ $("resetBtn").addEventListener("click", async () => {
 });
 
 $("clearHistoryBtn").addEventListener("click", async () => {
-  if (!window.confirm("確定要清除 SQLite 裡的全部歷史事件與已保存的 AI 報告？此操作無法復原。")) return;
+  if (!window.confirm("確定要清除 SQLite 裡的全部歷史事件、已保存的 AI 報告與等級取樣資料？此操作無法復原。")) return;
   const result = await post("/api/history/clear");
   if (!result?.ok) {
     showToast("清除歷史失敗");
@@ -520,8 +744,10 @@ $("clearHistoryBtn").addEventListener("click", async () => {
   renderEvents();
   refreshState();
   refreshAnalyses();
+  refreshAnalytics();
   showToast(
-    `已清除 ${result.removed ?? 0} 筆歷史事件、${result.removed_analyses ?? 0} 份 AI 報告`
+    `已清除 ${result.removed ?? 0} 筆歷史事件、${result.removed_analyses ?? 0} 份 AI 報告、` +
+    `${result.removed_level_samples ?? 0} 筆等級取樣`
   );
 });
 
@@ -530,4 +756,6 @@ $("clock").textContent = formatClock();
 refreshState();
 refreshEvents();
 refreshAnalyses();
+refreshAnalytics();
 pollTimer = setInterval(refreshState, 5000);
+setInterval(refreshAnalytics, 15000);

@@ -46,7 +46,7 @@ from report_render import render_analysis_html, render_analysis_markdown
 
 # ----------------------------- configuration -----------------------------
 
-SENTINEL_VERSION = "1.2.4"
+SENTINEL_VERSION = "1.3.0"
 NTFY_TOPIC = os.environ.get("NTFY_TOPIC", "unoq-sentinel-7f4c2d91")
 NTFY_SERVER = os.environ.get("NTFY_SERVER", "https://ntfy.sh")
 HONEYPOT_PORTS = {
@@ -71,6 +71,7 @@ ANALYSIS_HISTORY_LIMIT = max(
     int(os.environ.get("SENTINEL_ANALYSIS_LIMIT", str(DEFAULT_ANALYSIS_LIMIT))),
 )
 REPORT_EVENT_SNAPSHOT_LIMIT = 100
+LEVEL_SAMPLE_INTERVAL_SEC = 30
 LLM_COOLDOWN_SEC = 60
 NOTIFY_COOLDOWN_SEC = 60
 LLM_SETTLE_SEC = float(os.environ.get("LLM_SETTLE_SEC", "10"))
@@ -601,6 +602,7 @@ def detector_loop() -> None:
     global alert_hold_until, alert_snapshot, medium_hold_until, medium_snapshot
     last_state_key = None
     last_alert_level = None
+    last_level_sample_at = 0.0
     pending_high_alert = False
     while True:
         try:
@@ -660,6 +662,17 @@ def detector_loop() -> None:
                 pending_high_alert = False
 
             last_alert_level = current_level
+            if now - last_level_sample_at >= LEVEL_SAMPLE_INTERVAL_SEC:
+                if event_store is not None:
+                    try:
+                        event_store.add_level_sample(
+                            current_level,
+                            assessment.get("score", 0),
+                            now,
+                        )
+                    except Exception as exc:
+                        print(f"level sample save failed: {exc}", flush=True)
+                last_level_sample_at = now
         except Exception as exc:
             print(f"detector error: {exc}", flush=True)
         time.sleep(1.0)
@@ -1340,17 +1353,20 @@ def clear_history_api():
     try:
         removed = event_store.clear()
         removed_analyses = event_store.clear_analyses()
+        removed_level_samples = event_store.clear_level_samples()
     except Exception as exc:
         print(f"event history clear failed: {exc}", flush=True)
         return {"ok": False, "error": "clear failed"}
     print(
-        f"event history cleared: {removed} events, {removed_analyses} analyses",
+        f"event history cleared: {removed} events, {removed_analyses} analyses, "
+        f"{removed_level_samples} level samples",
         flush=True,
     )
     return {
         "ok": True,
         "removed": removed,
         "removed_analyses": removed_analyses,
+        "removed_level_samples": removed_level_samples,
     }
 
 
@@ -1430,6 +1446,24 @@ def analyses_api(request: Request):
         "retention_limit": ANALYSIS_HISTORY_LIMIT,
         "snapshot_limit": REPORT_EVENT_SNAPSHOT_LIMIT,
     }
+
+
+def analytics_api():
+    if event_store is None:
+        return JSONResponse(
+            {"ok": False, "error": "history unavailable"},
+            status_code=503,
+        )
+    try:
+        data = event_store.analytics()
+    except Exception as exc:
+        print(f"analytics query failed: {exc}", flush=True)
+        return JSONResponse(
+            {"ok": False, "error": "analytics unavailable"},
+            status_code=500,
+        )
+    data["levels"]["sample_interval_sec"] = LEVEL_SAMPLE_INTERVAL_SEC
+    return data
 
 
 def export_analysis_api(request: Request):
@@ -1752,6 +1786,7 @@ ui.expose_api("GET", "/api/events", events_api)
 ui.expose_api("GET", "/api/events/export", export_events_api)
 ui.expose_api("GET", "/api/analyses", analyses_api)
 ui.expose_api("GET", "/api/analyses/export", export_analysis_api)
+ui.expose_api("GET", "/api/analytics", analytics_api)
 ui.expose_api("POST", "/api/history/clear", clear_history_api)
 ui.expose_api("POST", "/event", event_api)
 ui.expose_api("POST", "/api/reset", reset_api)

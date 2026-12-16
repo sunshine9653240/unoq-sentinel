@@ -1,6 +1,6 @@
 # UNO Q Sentinel
 
-**Version: 1.2.4**
+**Version: 1.3.0**
 
 AI-assisted honeypot and physical network alert node for **Arduino UNO Q**.
 
@@ -34,6 +34,8 @@ shows the threat level on the 8x13 LED matrix, and sends a phone push through
 - SQLite event history (newest 2,000 events) with JSON/CSV export
 - Saved AI incident reports in SQLite with downloadable HTML and Markdown
   versions (newest 200 reports by default)
+- Attack analytics panel with top sources, top ports, event types, a
+  60-minute trend chart, and sampled LOW/MEDIUM/HIGH time distribution
 - Per-connection evidence flags preserved even when a large payload is
   classified as `data_flood`
 - Multi-signal risk score: highest rule score + 5 per additional evidence
@@ -71,7 +73,7 @@ The LLM is deliberately not used as a packet parser. The rule engine does the
 fast detection; the LLM only explains a batch of already-detected events.
 That keeps detection predictable and keeps the phone alert path fast.
 
-## Event history and AI analysis (v1.2.0)
+## Event history, reports, and analytics
 
 - History is stored at `/app/data/sentinel_events.db` (WAL mode). The newest
   2,000 events are kept. The dashboard loads the newest 50 and exposes:
@@ -79,7 +81,7 @@ That keeps detection predictable and keeps the phone alert path fast.
   - `GET /api/events/export?format=csv`
   - `POST /api/history/clear`
 - `POST /api/reset` resets the live detection window and threat state but keeps
-  the SQLite history and saved reports.
+  the SQLite history, saved reports, and level samples.
 - Successful AI analyses with at least one event are saved in the same SQLite
   database. Each report stores the score/level, rule reasons, statistics, the
   four AI sections, and up to 100 newest events from the analysis window.
@@ -89,8 +91,12 @@ That keeps detection predictable and keeps the phone alert path fast.
   - `GET /api/analyses?limit=20`
   - `GET /api/analyses/export?format=html&id=1`
   - `GET /api/analyses/export?format=md&id=1`
-- `POST /api/history/clear` clears stored events and saved reports. The report
-  retention count can be changed with `SENTINEL_ANALYSIS_LIMIT` (default 200).
+- `POST /api/history/clear` clears stored events, saved reports, and level
+  samples. The report retention count can be changed with
+  `SENTINEL_ANALYSIS_LIMIT` (default 200).
+- The analytics panel reads `GET /api/analytics`. It samples the current threat
+  level every 30 seconds and keeps 24 hours of samples for the level time
+  distribution; sampling starts when v1.3.0 runs.
 - A large HTTP/SSH connection writes one `data_flood` event with evidence
   flags (`http_request`, `ssh_attempt`, `telnet_attempt`) instead of replacing
   the protocol evidence.
