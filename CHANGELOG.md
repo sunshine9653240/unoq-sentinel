@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.3.2 - 2026-12-16
+
+### Fixed
+
+- Manual `POST /api/analyze` now returns `{"ok": false, "empty": true}` when no
+  event arrived in the last 45 seconds, instead of starting a placeholder
+  analysis and consuming cooldown.
+- A successful run that never calls the model does not consume the LLM
+  cooldown. Cooldown is applied only to real model calls and failures.
+- Reset while an LLM analysis is running now exposes `worker_busy` through
+  `/api/state` and the dashboard keeps the analysis control disabled with a
+  "收尾中" state until the invalidated worker releases the lock.
+- Failed LLM calls now use exponential backoff
+  (`LLM_FAILURE_BACKOFF_BASE_SEC`, default 120 seconds, capped at
+  `LLM_FAILURE_BACKOFF_MAX_SEC`, default 600 seconds) instead of retrying at
+  the normal cooldown. A successful analysis clears the failure state; reset
+  also clears it.
+
+### Added
+
+- `/api/state.llm` now exposes `worker_busy`, `failure_count`, and
+  `backoff_remaining_sec`. The dashboard shows the remaining backoff in its
+  AI metadata.
+
 ## 1.3.1 - 2026-12-16
 
 ### Fixed

@@ -154,13 +154,18 @@ function applyLLMState(llm) {
     done: { label: "完成", cls: "ok" },
     error: { label: "分析失敗", cls: "bad" },
   };
-  const status = statusMap[phase] || statusMap.idle;
+  const workerBusy = Boolean(llm.worker_busy);
+  const analysisBusy = phase === "running" || workerBusy;
+  let status = statusMap[phase] || statusMap.idle;
+  if (workerBusy && phase !== "running") {
+    status = { label: "收尾中", cls: "warn" };
+  }
   $("llmStatus").textContent = status.label;
   $("llmStatus").className = `status-chip ${status.cls}`.trim();
   const analyzeBtn = $("analyzeBtn");
   if (analyzeBtn) {
-    analyzeBtn.disabled = phase === "running";
-    analyzeBtn.textContent = phase === "running" ? "分析中..." : "立即分析事件";
+    analyzeBtn.disabled = analysisBusy;
+    analyzeBtn.textContent = analysisBusy ? "分析中..." : "立即分析事件";
   }
   renderAnalysisStats(llm.stats);
 
@@ -171,11 +176,15 @@ function applyLLMState(llm) {
   }
   if (phase === "settling") meta.push("等待事件沉澱");
   if (phase === "running" && llm.started_at) meta.push(`開始 ${formatEventTime(llm.started_at)}`);
+  if (workerBusy && phase !== "running") meta.push("舊分析仍在收尾");
   if (llm.duration_ms != null && ["done", "error"].includes(phase)) {
     meta.push(`耗時 ${formatDuration(llm.duration_ms)}`);
   }
   if (llm.last_at && ["done", "error"].includes(phase)) {
     meta.push(`完成 ${formatEventTime(llm.last_at)}`);
+  }
+  if (Number(llm.backoff_remaining_sec) > 0) {
+    meta.push(`自動重試退避 ${llm.backoff_remaining_sec} 秒`);
   }
   $("llmMeta").textContent = meta.length
     ? meta.join(" · ")
@@ -729,6 +738,8 @@ $("analyzeBtn").addEventListener("click", async () => {
     showToast("LLM 分析已開始");
   } else if (result.busy) {
     showToast("LLM 分析正在進行中");
+  } else if (result.empty) {
+    showToast("最近 45 秒沒有可分析的事件");
   } else {
     showToast("目前無法開始 LLM 分析");
   }

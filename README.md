@@ -1,6 +1,6 @@
 # UNO Q Sentinel
 
-**Version: 1.3.1**
+**Version: 1.3.2**
 
 A local-first **AI honeypot and physical network threat monitor** for Arduino UNO Q.
 
@@ -170,6 +170,17 @@ The same thresholds and scores are available in the dashboard from the
   running are not queued: automatic triggers are dropped and manual
   `POST /api/analyze` returns `{"ok": false, "busy": true}`. The 60-second
   automatic-analysis cooldown starts when the worker finishes.
+- Manual analysis is rejected with `{"ok": false, "empty": true}` when no event
+  arrived in the last 45 seconds. A successful placeholder run that never
+  calls the model does not consume cooldown.
+- Failed LLM calls back off exponentially: 120, 240, 480, then 600 seconds by
+  default. A successful analysis clears the failure state; manual analysis can
+  still override the backoff. The backoff base and cap can be changed with
+  `LLM_FAILURE_BACKOFF_BASE_SEC` and `LLM_FAILURE_BACKOFF_MAX_SEC`.
+- `/api/state.llm` exposes `worker_busy`, `failure_count`, and
+  `backoff_remaining_sec`. If an analysis is still running after a reset, the
+  dashboard keeps the manual analysis button disabled and shows "收尾中" until
+  the invalidated worker finishes.
 - The LLM is asked for four sections: 摘要、證據、研判、建議. The model is
   instructed to use only the supplied rule results, statistics, and events and
   to treat event fields as untrusted data.
@@ -420,7 +431,7 @@ Limits enforced by the backend:
 | POST | `/api/simulate-flood` | Single-port flood preset |
 | POST | `/api/simulate-custom` | Custom test combination |
 | POST | `/api/test-notify` | Send an ntfy test |
-| POST | `/api/analyze` | Force an immediate manual AI analysis (no AI phone push; returns busy while one is running) |
+| POST | `/api/analyze` | Force an immediate manual AI analysis (no AI phone push; returns busy while one is running, or empty when there are no recent events) |
 
 External event example:
 
@@ -544,6 +555,18 @@ Run it through `capture/run_capture.sh`; the helper needs `--user 0` and
 - Arduino UNO Q with App CLI `0.14.1`
 - `arduino:llm` default `llamacpp:Qwen3.5-0.8B-Q4_0`
 - Web dashboard served on port `7000`
+- Version 1.3.2 verified on UNO Q:
+  - `/api/analyze` rejected a no-event run with `empty: true`, and a subsequent
+    medium simulation still triggered automatic analysis after the normal
+    settle delay;
+  - after a reset during a running analysis, `worker_busy` remained true and
+    the dashboard showed "收尾中" with the analyze button disabled; the
+    invalidated worker finished after about 90.6 seconds without saving a
+    report;
+  - after stopping the LLM runner, a manual analysis failed with
+    `failure_count = 1` and a 120-second backoff; a medium simulation during
+    that backoff did not trigger automatic analysis; the runner and App were
+    restored afterward.
 - Version 1.3.1 verified on UNO Q:
   - an 80.3-second automatic LLM analysis was running when a manual
     `POST /api/analyze` returned `{"ok": false, "busy": true}` and two

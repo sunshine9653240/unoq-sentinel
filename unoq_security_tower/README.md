@@ -1,6 +1,6 @@
 # UNO Q Sentinel
 
-**Version: 1.3.1**
+**Version: 1.3.2**
 
 AI-assisted honeypot and physical network alert node for **Arduino UNO Q**.
 
@@ -34,6 +34,9 @@ shows the threat level on the 8x13 LED matrix, and sends a phone push through
 - Single-flight LLM analysis: while one worker is running, new automatic
   triggers are ignored and manual triggers return busy; the 60-second cooldown
   starts when the analysis finishes
+- Manual analysis is rejected when no recent event exists; failed LLM calls use
+  exponential backoff and expose `worker_busy` / `backoff_remaining_sec` in the
+  LLM state
 - SQLite event history (newest 2,000 events) with JSON/CSV export
 - Saved AI incident reports in SQLite with downloadable HTML and Markdown
   versions (newest 200 reports by default)
@@ -112,10 +115,16 @@ That keeps detection predictable and keeps the phone alert path fast.
 - When an automatic HIGH analysis completes, a follow-up ntfy notification is
   sent. Manual `POST /api/analyze` runs immediately and does not send the AI
   follow-up push; if an analysis is already running it returns
-  `{"ok": false, "busy": true}`.
+  `{"ok": false, "busy": true}`, and with no event in the last 45 seconds it
+  returns `{"ok": false, "empty": true}`.
 - Only one LLM analysis runs at a time. Triggers received during a running
   analysis are not queued, and the automatic-analysis cooldown starts when the
   worker finishes.
+- A successful no-event placeholder does not consume cooldown. Failed model
+  calls use exponential backoff (120 seconds up to 600 seconds by default,
+  configurable with `LLM_FAILURE_BACKOFF_BASE_SEC` and
+  `LLM_FAILURE_BACKOFF_MAX_SEC`) and are visible through
+  `state.llm.failure_count` / `state.llm.backoff_remaining_sec`.
 - The LLM conversation history is cleared before each analysis, so repeated
   analyses do not overflow the model's 4096-token context. A failed analysis
   logs the real exception and exposes a sanitized `llm.error` in `/api/state`.

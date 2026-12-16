@@ -46,7 +46,7 @@ from report_render import render_analysis_html, render_analysis_markdown
 
 # ----------------------------- configuration -----------------------------
 
-SENTINEL_VERSION = "1.3.1"
+SENTINEL_VERSION = "1.3.2"
 NTFY_TOPIC = os.environ.get("NTFY_TOPIC", "unoq-sentinel-7f4c2d91")
 NTFY_SERVER = os.environ.get("NTFY_SERVER", "https://ntfy.sh")
 HONEYPOT_PORTS = {
@@ -73,6 +73,14 @@ ANALYSIS_HISTORY_LIMIT = max(
 REPORT_EVENT_SNAPSHOT_LIMIT = 100
 LEVEL_SAMPLE_INTERVAL_SEC = 30
 LLM_COOLDOWN_SEC = 60
+LLM_FAILURE_BACKOFF_BASE_SEC = max(
+    60,
+    int(os.environ.get("LLM_FAILURE_BACKOFF_BASE_SEC", "120")),
+)
+LLM_FAILURE_BACKOFF_MAX_SEC = max(
+    LLM_FAILURE_BACKOFF_BASE_SEC,
+    int(os.environ.get("LLM_FAILURE_BACKOFF_MAX_SEC", "600")),
+)
 NOTIFY_COOLDOWN_SEC = 60
 LLM_SETTLE_SEC = float(os.environ.get("LLM_SETTLE_SEC", "10"))
 LLM_MAX_TOKENS = max(64, int(os.environ.get("LLM_MAX_TOKENS", "240")))
@@ -161,6 +169,8 @@ llm_state = {
 }
 # Completion time of the last LLM analysis; cooldown is measured from here.
 last_llm_at = 0.0
+llm_failure_count = 0
+llm_backoff_until = 0.0
 last_notify_at = 0.0
 alert_hold_until = 0.0
 alert_snapshot = None
@@ -635,7 +645,11 @@ def detector_loop() -> None:
                 ui.send_message("security_state", public_state())
                 print(f"threat state: {current_level} score={assessment['score']} reasons={assessment['reasons']}", flush=True)
 
-            if current_level in ("medium", "high") and now - last_llm_at >= LLM_COOLDOWN_SEC:
+            if (
+                current_level in ("medium", "high")
+                and now - last_llm_at >= LLM_COOLDOWN_SEC
+                and now >= llm_backoff_until
+            ):
                 schedule_llm_analysis(
                     force=False,
                     auto=True,
@@ -929,6 +943,15 @@ def _persist_analysis_report(
     return analysis_id
 
 
+def _llm_failure_backoff_seconds(failures: int) -> int:
+    if failures <= 0:
+        return 0
+    return min(
+        LLM_FAILURE_BACKOFF_MAX_SEC,
+        LLM_FAILURE_BACKOFF_BASE_SEC * (2 ** (failures - 1)),
+    )
+
+
 def _cancel_llm_settle() -> None:
     global llm_due_at, llm_due_level, llm_due_auto
     with llm_schedule_lock:
@@ -955,11 +978,13 @@ def schedule_llm_analysis(
     # Never advance the epoch or overwrite llm_state while a worker is busy.
     if llm_lock.locked():
         return False
+    if not _recent_events(AI_ANALYSIS_WINDOW_SEC):
+        return False
 
     if not force:
         if now - last_llm_at < LLM_COOLDOWN_SEC:
             return False
-        if not _recent_events(AI_ANALYSIS_WINDOW_SEC):
+        if now < llm_backoff_until:
             return False
         with llm_schedule_lock:
             if llm_lock.locked():
@@ -1055,9 +1080,10 @@ def schedule_llm_analysis(
 
 
 def _llm_worker(epoch: int, auto: bool, context_level: str | None) -> None:
-    global last_llm_at
+    global last_llm_at, llm_failure_count, llm_backoff_until
     worker_started = time.monotonic()
     success = False
+    llm_invoked = False
     error_info = None
     sections: dict[str, str] = {}
     stats: dict = {}
@@ -1088,6 +1114,7 @@ def _llm_worker(epoch: int, auto: bool, context_level: str | None) -> None:
             )
             success = True
         else:
+            still_current = False
             with threat_lock:
                 if epoch == analysis_epoch:
                     llm_state["stats"] = stats
@@ -1097,12 +1124,17 @@ def _llm_worker(epoch: int, auto: bool, context_level: str | None) -> None:
                         f"規則初步判定：{level.upper()}（{score}/100）\n"
                         f"{summary}\n\nLLM 正在進行完整分析..."
                     )
-            ui.send_message("llm_analysis", dict(llm_state))
+                    ui.send_message("llm_analysis", dict(llm_state))
+                    still_current = True
+            if not still_current:
+                # Invalidated by reset before the model call started.
+                return
             prompt = _build_llm_prompt(stats, recent[-8:], assessment)
             # The Arduino LLM brick keeps conversation history by default.
             # Each analysis is independent, so clear it before the next call;
             # otherwise repeated analyses eventually exceed the 4096-token context.
             llm.clear_memory()
+            llm_invoked = True
             raw = llm.chat(prompt).strip()
             sections = _parse_llm_sections(raw)
             text = _compose_analysis_text(
@@ -1129,8 +1161,10 @@ def _llm_worker(epoch: int, auto: bool, context_level: str | None) -> None:
     finally:
         duration_ms = int((time.monotonic() - worker_started) * 1000)
         should_notify = False
+        committed = False
         with threat_lock:
             if epoch == analysis_epoch:
+                committed = True
                 llm_state.update(
                     {
                         "running": False,
@@ -1164,7 +1198,28 @@ def _llm_worker(epoch: int, auto: bool, context_level: str | None) -> None:
                 # long analysis cannot be followed immediately by another one.
                 # Reset() increments analysis_epoch; an invalidated worker does
                 # not re-impose a cooldown on the freshly reset system.
-                last_llm_at = time.time()
+                # A successful "no recent events" placeholder did not touch the
+                # model and must not consume a cooldown. Real LLM calls and
+                # failures (including pre-call errors) do.
+                if llm_invoked or not success:
+                    completed_at = time.time()
+                    last_llm_at = completed_at
+                    if success:
+                        if llm_failure_count:
+                            print("LLM failure backoff cleared", flush=True)
+                        llm_failure_count = 0
+                        llm_backoff_until = 0.0
+                    else:
+                        llm_failure_count += 1
+                        backoff_sec = _llm_failure_backoff_seconds(
+                            llm_failure_count
+                        )
+                        llm_backoff_until = completed_at + backoff_sec
+                        print(
+                            f"LLM failure backoff: {backoff_sec}s "
+                            f"(consecutive failures: {llm_failure_count})",
+                            flush=True,
+                        )
                 should_notify = bool(
                     auto
                     and context_level == "high"
@@ -1180,6 +1235,10 @@ def _llm_worker(epoch: int, auto: bool, context_level: str | None) -> None:
             llm_lock.release()
         except RuntimeError:
             pass
+        if not committed:
+            # Reset invalidated this worker while it was running. The lock is
+            # released now, so let the dashboard know the stale worker is gone.
+            ui.send_message("security_state", public_state())
         if should_notify:
             threading.Thread(
                 target=notify_ai_analysis,
@@ -1320,6 +1379,12 @@ def public_state() -> dict:
     with threat_lock:
         state = dict(threat_state)
         analyst = dict(llm_state)
+    analyst["worker_busy"] = llm_lock.locked()
+    analyst["failure_count"] = llm_failure_count
+    analyst["backoff_remaining_sec"] = max(
+        0,
+        int(llm_backoff_until - time.time()),
+    )
     with event_lock:
         memory_event_count = len(events)
         recent_count = len(_recent_events())
@@ -1347,8 +1412,8 @@ def public_state() -> dict:
 
 
 def on_ui_connect(_sid: str) -> None:
-    ui.send_message("security_state", public_state())
     ui.send_message("llm_analysis", dict(llm_state))
+    ui.send_message("security_state", public_state())
     for event in snapshot_events(20):
         ui.send_message("new_event", event)
 
@@ -1481,6 +1546,22 @@ def analytics_api():
 
 
 def analyze_api():
+    if llm_lock.locked():
+        return {
+            "ok": False,
+            "started": False,
+            "busy": True,
+            "empty": False,
+            "error": "analysis already running",
+        }
+    if not _recent_events(AI_ANALYSIS_WINDOW_SEC):
+        return {
+            "ok": False,
+            "started": False,
+            "busy": False,
+            "empty": True,
+            "error": "no recent events",
+        }
     started = schedule_llm_analysis(force=True)
     if started:
         return {"ok": True, "started": True}
@@ -1489,6 +1570,7 @@ def analyze_api():
         "ok": False,
         "started": False,
         "busy": busy,
+        "empty": False,
         "error": "analysis already running" if busy else "analysis not started",
     }
 
@@ -1592,12 +1674,15 @@ def reset_api():
     global last_llm_at, last_notify_at, alert_hold_until, alert_snapshot
     global medium_hold_until, medium_snapshot, analysis_epoch
     global llm_due_at, llm_due_level, llm_due_auto
+    global llm_failure_count, llm_backoff_until
     global last_ai_notification_signature
     with llm_schedule_lock:
         llm_due_at = 0.0
         llm_due_level = "low"
         llm_due_auto = True
     last_llm_at = 0.0
+    llm_failure_count = 0
+    llm_backoff_until = 0.0
     analysis_epoch += 1
     last_notify_at = 0.0
     alert_hold_until = 0.0
@@ -1646,8 +1731,8 @@ def reset_api():
         )
     with ai_notify_lock:
         last_ai_notification_signature = None
-    ui.send_message("security_state", public_state())
     ui.send_message("llm_analysis", dict(llm_state))
+    ui.send_message("security_state", public_state())
     return {"ok": True}
 
 
