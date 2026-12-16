@@ -157,6 +157,11 @@ function applyLLMState(llm) {
   const status = statusMap[phase] || statusMap.idle;
   $("llmStatus").textContent = status.label;
   $("llmStatus").className = `status-chip ${status.cls}`.trim();
+  const analyzeBtn = $("analyzeBtn");
+  if (analyzeBtn) {
+    analyzeBtn.disabled = phase === "running";
+    analyzeBtn.textContent = phase === "running" ? "分析中..." : "立即分析事件";
+  }
   renderAnalysisStats(llm.stats);
 
   const meta = [];
@@ -715,12 +720,19 @@ $("testNotify").addEventListener("click", async () => {
 $("analyzeBtn").addEventListener("click", async () => {
   $("analyzeBtn").disabled = true;
   $("analyzeBtn").textContent = "分析中...";
-  await post("/api/analyze");
-  showToast("已排入 LLM 分析");
-  setTimeout(() => {
-    $("analyzeBtn").disabled = false;
-    $("analyzeBtn").textContent = "立即分析事件";
-  }, 1800);
+  const result = await post("/api/analyze");
+  if (result === null) {
+    refreshState();
+    return;
+  }
+  if (result.ok) {
+    showToast("LLM 分析已開始");
+  } else if (result.busy) {
+    showToast("LLM 分析正在進行中");
+  } else {
+    showToast("目前無法開始 LLM 分析");
+  }
+  refreshState();
 });
 
 $("reportHtmlBtn").addEventListener("click", () => downloadAnalysisReport("html"));

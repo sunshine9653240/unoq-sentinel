@@ -46,7 +46,7 @@ from report_render import render_analysis_html, render_analysis_markdown
 
 # ----------------------------- configuration -----------------------------
 
-SENTINEL_VERSION = "1.3.0"
+SENTINEL_VERSION = "1.3.1"
 NTFY_TOPIC = os.environ.get("NTFY_TOPIC", "unoq-sentinel-7f4c2d91")
 NTFY_SERVER = os.environ.get("NTFY_SERVER", "https://ntfy.sh")
 HONEYPOT_PORTS = {
@@ -159,6 +159,7 @@ llm_state = {
     "auto": False,
     "error": None,
 }
+# Completion time of the last LLM analysis; cooldown is measured from here.
 last_llm_at = 0.0
 last_notify_at = 0.0
 alert_hold_until = 0.0
@@ -170,9 +171,6 @@ llm_schedule_lock = threading.Lock()
 llm_due_at = 0.0
 llm_due_level = "low"
 llm_due_auto = True
-pending_llm = False
-pending_llm_level = "low"
-pending_llm_auto = False
 analysis_epoch = 0
 notify_state = {
     "count": 0,
@@ -950,17 +948,22 @@ def schedule_llm_analysis(
     auto: bool = False,
     context_level: str | None = None,
 ) -> bool:
-    global last_llm_at, pending_llm, analysis_epoch
+    global analysis_epoch
     global llm_due_at, llm_due_level, llm_due_auto
-    global pending_llm_level, pending_llm_auto
 
     now = time.time()
+    # Never advance the epoch or overwrite llm_state while a worker is busy.
+    if llm_lock.locked():
+        return False
+
     if not force:
         if now - last_llm_at < LLM_COOLDOWN_SEC:
             return False
         if not _recent_events(AI_ANALYSIS_WINDOW_SEC):
             return False
         with llm_schedule_lock:
+            if llm_lock.locked():
+                return False
             if llm_due_at == 0.0:
                 llm_due_at = now + LLM_SETTLE_SEC
                 llm_due_level = context_level or threat_state.get("level", "low")
@@ -981,57 +984,78 @@ def schedule_llm_analysis(
                 return False
             context_level = llm_due_level
             auto = llm_due_auto
-            llm_due_at = 0.0
-    else:
-        with llm_schedule_lock:
-            llm_due_at = 0.0
-        if context_level not in ("medium", "high"):
-            context_level = threat_state.get("level", "low")
+    elif context_level not in ("medium", "high"):
+        context_level = threat_state.get("level", "low")
 
-    analysis_epoch += 1
-    epoch = analysis_epoch
-    with threat_lock:
-        level = threat_state.get("level", "low")
-        score = threat_state.get("score", 0)
-        base_score = threat_state.get("base_score", 0)
-        bonus = threat_state.get("bonus", 0)
-        summary = threat_state.get("summary", "")
-        llm_state.update(
-            {
-                "running": True,
-                "phase": "running",
-                "text": (
-                    f"規則初步判定：{level.upper()}（{score}/100）\n"
-                    f"分數組成：最高規則 {base_score} + 多訊號加成 {bonus}\n"
-                    f"{summary}\n\nLLM 正在進行完整分析..."
-                ),
-                "sections": {},
-                "stats": {},
-                "context_level": context_level or level,
-                "started_at": _iso_now(),
-                "duration_ms": None,
-                "auto": bool(auto),
-                "error": None,
-            }
-        )
-    ui.send_message("llm_analysis", dict(llm_state))
-    last_llm_at = time.time()
+    # Acquire the worker lock before any observable state changes. If another
+    # worker already won the race, the request is dropped instead of becoming
+    # a pending analysis that would replace the running epoch.
     if not llm_lock.acquire(blocking=False):
-        with llm_schedule_lock:
-            pending_llm = True
-            pending_llm_level = context_level or "low"
-            pending_llm_auto = bool(auto)
         return False
-    threading.Thread(
-        target=_llm_worker,
-        args=(epoch, bool(auto), context_level),
-        daemon=True,
-    ).start()
+
+    started = False
+    try:
+        with llm_schedule_lock:
+            llm_due_at = 0.0
+            llm_due_level = "low"
+            llm_due_auto = True
+        analysis_epoch += 1
+        epoch = analysis_epoch
+        with threat_lock:
+            level = threat_state.get("level", "low")
+            score = threat_state.get("score", 0)
+            base_score = threat_state.get("base_score", 0)
+            bonus = threat_state.get("bonus", 0)
+            summary = threat_state.get("summary", "")
+            llm_state.update(
+                {
+                    "running": True,
+                    "phase": "running",
+                    "text": (
+                        f"規則初步判定：{level.upper()}（{score}/100）\n"
+                        f"分數組成：最高規則 {base_score} + 多訊號加成 {bonus}\n"
+                        f"{summary}\n\nLLM 正在進行完整分析..."
+                    ),
+                    "sections": {},
+                    "stats": {},
+                    "context_level": context_level or level,
+                    "started_at": _iso_now(),
+                    "duration_ms": None,
+                    "auto": bool(auto),
+                    "error": None,
+                }
+            )
+        ui.send_message("llm_analysis", dict(llm_state))
+        threading.Thread(
+            target=_llm_worker,
+            args=(epoch, bool(auto), context_level),
+            daemon=True,
+        ).start()
+        started = True
+    except Exception as exc:
+        print(f"LLM analysis start failed: {exc}", flush=True)
+        with threat_lock:
+            llm_state.update(
+                {
+                    "running": False,
+                    "phase": "error",
+                    "text": f"LLM 分析啟動失敗：{type(exc).__name__}",
+                    "error": f"{type(exc).__name__}: {str(exc)[:300]}",
+                }
+            )
+        ui.send_message("llm_analysis", dict(llm_state))
+        return False
+    finally:
+        if not started:
+            try:
+                llm_lock.release()
+            except RuntimeError:
+                pass
     return True
 
 
 def _llm_worker(epoch: int, auto: bool, context_level: str | None) -> None:
-    global pending_llm, pending_llm_level, pending_llm_auto
+    global last_llm_at
     worker_started = time.monotonic()
     success = False
     error_info = None
@@ -1136,6 +1160,11 @@ def _llm_worker(epoch: int, auto: bool, context_level: str | None) -> None:
                     except Exception as exc:
                         print(f"analysis report save failed: {exc}", flush=True)
                 ui.send_message("llm_analysis", dict(llm_state))
+                # Cooldown starts when the model work actually finishes, so a
+                # long analysis cannot be followed immediately by another one.
+                # Reset() increments analysis_epoch; an invalidated worker does
+                # not re-impose a cooldown on the freshly reset system.
+                last_llm_at = time.time()
                 should_notify = bool(
                     auto
                     and context_level == "high"
@@ -1157,21 +1186,6 @@ def _llm_worker(epoch: int, auto: bool, context_level: str | None) -> None:
                 args=(assessment, sections, stats, text),
                 name="ntfy-ai-analysis",
                 daemon=True,
-            ).start()
-        with llm_schedule_lock:
-            pending = pending_llm
-            pending_level = pending_llm_level
-            pending_auto = pending_llm_auto
-            if pending:
-                pending_llm = False
-        if pending and _recent_events(AI_ANALYSIS_WINDOW_SEC):
-            threading.Timer(
-                0.1,
-                lambda: schedule_llm_analysis(
-                    force=True,
-                    auto=pending_auto,
-                    context_level=pending_level,
-                ),
             ).start()
 
 
@@ -1466,6 +1480,19 @@ def analytics_api():
     return data
 
 
+def analyze_api():
+    started = schedule_llm_analysis(force=True)
+    if started:
+        return {"ok": True, "started": True}
+    busy = llm_lock.locked()
+    return {
+        "ok": False,
+        "started": False,
+        "busy": busy,
+        "error": "analysis already running" if busy else "analysis not started",
+    }
+
+
 def export_analysis_api(request: Request):
     if event_store is None:
         return JSONResponse(
@@ -1563,16 +1590,13 @@ async def event_api(request: Request):
 
 def reset_api():
     global last_llm_at, last_notify_at, alert_hold_until, alert_snapshot
-    global medium_hold_until, medium_snapshot, pending_llm, analysis_epoch
+    global medium_hold_until, medium_snapshot, analysis_epoch
     global llm_due_at, llm_due_level, llm_due_auto
-    global pending_llm_level, pending_llm_auto, last_ai_notification_signature
+    global last_ai_notification_signature
     with llm_schedule_lock:
         llm_due_at = 0.0
         llm_due_level = "low"
         llm_due_auto = True
-        pending_llm = False
-        pending_llm_level = "low"
-        pending_llm_auto = False
     last_llm_at = 0.0
     analysis_epoch += 1
     last_notify_at = 0.0
@@ -1795,7 +1819,7 @@ ui.expose_api("POST", "/api/simulate-medium", start_medium_simulation)
 ui.expose_api("POST", "/api/simulate-flood", start_flood_simulation)
 ui.expose_api("POST", "/api/simulate-custom", simulate_custom_api)
 ui.expose_api("POST", "/api/test-notify", test_notify)
-ui.expose_api("POST", "/api/analyze", lambda: (schedule_llm_analysis(force=True), {"ok": True})[1])
+ui.expose_api("POST", "/api/analyze", analyze_api)
 ui.on_connect(on_ui_connect)
 
 start_honeypot()

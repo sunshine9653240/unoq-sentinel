@@ -1,6 +1,6 @@
 # UNO Q Sentinel
 
-**Version: 1.3.0**
+**Version: 1.3.1**
 
 A local-first **AI honeypot and physical network threat monitor** for Arduino UNO Q.
 
@@ -166,6 +166,10 @@ The same thresholds and scores are available in the dashboard from the
 - Automatic AI analysis waits 10 seconds (`LLM_SETTLE_SEC`) and then uses global
   statistics plus up to 8 recent events. Manual **立即分析事件**
   (`POST /api/analyze`) bypasses the settle delay.
+- Only one LLM analysis runs at a time. Requests arriving while a worker is
+  running are not queued: automatic triggers are dropped and manual
+  `POST /api/analyze` returns `{"ok": false, "busy": true}`. The 60-second
+  automatic-analysis cooldown starts when the worker finishes.
 - The LLM is asked for four sections: 摘要、證據、研判、建議. The model is
   instructed to use only the supplied rule results, statistics, and events and
   to treat event fields as untrusted data.
@@ -416,7 +420,7 @@ Limits enforced by the backend:
 | POST | `/api/simulate-flood` | Single-port flood preset |
 | POST | `/api/simulate-custom` | Custom test combination |
 | POST | `/api/test-notify` | Send an ntfy test |
-| POST | `/api/analyze` | Force an immediate manual AI analysis (no AI phone push) |
+| POST | `/api/analyze` | Force an immediate manual AI analysis (no AI phone push; returns busy while one is running) |
 
 External event example:
 
@@ -540,6 +544,16 @@ Run it through `capture/run_capture.sh`; the helper needs `--user 0` and
 - Arduino UNO Q with App CLI `0.14.1`
 - `arduino:llm` default `llamacpp:Qwen3.5-0.8B-Q4_0`
 - Web dashboard served on port `7000`
+- Version 1.3.1 verified on UNO Q:
+  - an 80.3-second automatic LLM analysis was running when a manual
+    `POST /api/analyze` returned `{"ok": false, "busy": true}` and two
+    additional medium simulations were started; the analysis start time did not
+    change and report #5 was saved;
+  - after the analysis completed, a new medium simulation did not trigger
+    another automatic analysis during the 60-second cooldown window;
+  - the dashboard disabled the manual analysis button while running and
+    re-enabled it when the analysis completed, with no browser JavaScript
+    exceptions.
 - Version 1.3.0 verified on UNO Q:
   - `/api/analytics` returned 545 retained events, 2 sources, 8 ports, 60
     one-minute trend points, top sources, top ports, event-type counts, and

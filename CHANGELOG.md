@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.3.1 - 2026-12-16
+
+### Fixed
+
+- Prevented a second scheduler or manual trigger from replacing the epoch and
+  `llm_state` of an already-running LLM analysis; the in-flight report can no
+  longer be silently discarded.
+- Removed the `pending_llm` / `force=True` immediate rerun path that could
+  bypass the 60-second cooldown and keep the CPU occupied during sustained
+  attacks.
+- Ensured the LLM worker lock is released and an error state is exposed if
+  starting the worker thread fails.
+
+### Changed
+
+- The automatic-analysis cooldown now starts when an LLM analysis finishes
+  rather than when it starts.
+- Requests that arrive while an LLM analysis is running are not queued:
+  automatic triggers are ignored and `POST /api/analyze` returns
+  `{"ok": false, "busy": true}`. The dashboard disables the manual analysis
+  button while a worker is running.
+
 ## 1.3.0 - 2026-12-16
 
 ### Added

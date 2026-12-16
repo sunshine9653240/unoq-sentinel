@@ -1,6 +1,6 @@
 # UNO Q Sentinel
 
-**Version: 1.3.0**
+**Version: 1.3.1**
 
 AI-assisted honeypot and physical network alert node for **Arduino UNO Q**.
 
@@ -31,6 +31,9 @@ shows the threat level on the 8x13 LED matrix, and sends a phone push through
   with trigger thresholds, score definitions, level bands, and examples
 - LLM analysis is triggered for both MEDIUM and HIGH risk
 - Rule engine result is shown immediately; LLM adds a slower narrative summary
+- Single-flight LLM analysis: while one worker is running, new automatic
+  triggers are ignored and manual triggers return busy; the 60-second cooldown
+  starts when the analysis finishes
 - SQLite event history (newest 2,000 events) with JSON/CSV export
 - Saved AI incident reports in SQLite with downloadable HTML and Markdown
   versions (newest 200 reports by default)
@@ -108,7 +111,11 @@ That keeps detection predictable and keeps the phone alert path fast.
   split) are returned in `state.llm.stats`.
 - When an automatic HIGH analysis completes, a follow-up ntfy notification is
   sent. Manual `POST /api/analyze` runs immediately and does not send the AI
-  follow-up push.
+  follow-up push; if an analysis is already running it returns
+  `{"ok": false, "busy": true}`.
+- Only one LLM analysis runs at a time. Triggers received during a running
+  analysis are not queued, and the automatic-analysis cooldown starts when the
+  worker finishes.
 - The LLM conversation history is cleared before each analysis, so repeated
   analyses do not overflow the model's 4096-token context. A failed analysis
   logs the real exception and exposes a sanitized `llm.error` in `/api/state`.
